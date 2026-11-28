@@ -26,6 +26,14 @@ private enum FileImportKind {
         case .googleTimeline: [.json]
         }
     }
+
+    /// The title of the alert with the result of the import.
+    var resultTitle: String {
+        switch self {
+        case .database: "Database Import"
+        case .googleTimeline: "Google Timeline Import"
+        }
+    }
 }
 
 /// A destructive action that runs only after the user types "yes".
@@ -326,17 +334,27 @@ struct ContentView: View {
             allowedContentTypes: fileImportKind.allowedContentTypes,
             allowsMultipleSelection: false
         ) { result in
+            let pickedFileURL: URL
+            do {
+                guard let firstPickedFileURL = try result.get().first else { return }
+                pickedFileURL = firstPickedFileURL
+            } catch {
+                print("The file picker failed: \(error)")
+                resultMessage = ResultMessage(
+                    title: fileImportKind.resultTitle,
+                    text: "The import failed: \(error.localizedDescription)")
+                return
+            }
             switch fileImportKind {
             case .database:
-                guard let sourceURL = try? result.get().first else { return }
                 requestYesConfirmation(for: YesConfirmedAction(
                     title: "Import Database",
-                    warningMessage: "This replaces all visited cells and all flags with the contents of \"\(sourceURL.lastPathComponent)\". You cannot undo this. Type \"yes\" to confirm.",
+                    warningMessage: "This replaces all visited cells and all flags with the contents of \"\(pickedFileURL.lastPathComponent)\". You cannot undo this. Type \"yes\" to confirm.",
                     confirmButtonTitle: "Import",
-                    run: { importDatabase(from: sourceURL) }))
-            case .googleTimeline: importGoogleTimeline(result: result)
+                    run: { importDatabase(from: pickedFileURL) }))
+            case .googleTimeline:
+                importGoogleTimeline(from: pickedFileURL)
             }
-        
         }
         // The result of an import, or the failure of a database action.
         .alert(
@@ -433,34 +451,17 @@ struct ContentView: View {
     }
 
     private func importDatabase(from sourceURL: URL) {
-        guard sourceURL.startAccessingSecurityScopedResource() else {
-            resultMessage = ResultMessage(
-                title: "Database Import",
-                text: "The import failed: the app cannot read \"\(sourceURL.lastPathComponent)\".")
-            return
-        }
-        databaseImportIsRunning = true
         let cellStore = CellStore.shared
-        Task {
-            defer {
-                sourceURL.stopAccessingSecurityScopedResource()
-                databaseImportIsRunning = false
-            }
-            do {
-                // Off the main thread: the copy of a large file takes a long time.
-                let importedLeafCellCount = try await Task.detached(priority: .userInitiated) {
-                    try cellStore.importDatabase(from: sourceURL)
-                }.value
-                FlagStore.shared.reloadFromDatabase()
-                resultMessage = ResultMessage(
-                    title: "Database Import",
-                    text: "Imported \(importedLeafCellCount) visited cells and \(FlagStore.shared.flags.count) flags.")
-            } catch {
-                print("Failed to import database: \(error)")
-                resultMessage = ResultMessage(
-                    title: "Database Import",
-                    text: "The import failed: \(error.localizedDescription)")
-            }
+        runFileImport(from: sourceURL, kind: .database) {
+            databaseImportIsRunning = true
+            defer { databaseImportIsRunning = false }
+            // Off the main thread: the copy of a large file takes a long time.
+            let importedLeafCellCount = try await Task.detached(priority: .userInitiated) {
+                try cellStore.importDatabase(from: sourceURL)
+            }.value
+            FlagStore.shared.reloadFromDatabase()
+            return "Imported \(importedLeafCellCount) visited cells and \(FlagStore.shared.flags.count) flags."
+        } afterImport: {
             showReplacedCellsAndFlags()
         }
     }
@@ -495,30 +496,46 @@ struct ContentView: View {
         if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
     }
 
-    private func importGoogleTimeline(result: Result<[URL], Error>) {
-        guard let url = try? result.get().first else { return }
-        guard url.startAccessingSecurityScopedResource() else {
-            resultMessage = ResultMessage(
-                title: "Google Timeline Import",
-                text: "The import failed: the app cannot read \"\(url.lastPathComponent)\".")
-            return
-        }
-        Task {
-            defer { url.stopAccessingSecurityScopedResource() }
-            do {
-                let newLeafCellCount = try await googleTimelineImporter.importTimeline(from: url)
-                resultMessage = ResultMessage(
-                    title: "Google Timeline Import",
-                    text: "Imported \(googleTimelineImporter.totalLocationCount) locations with \(newLeafCellCount) new cells.")
-            } catch {
-                print("Failed to import Google Timeline: \(error)")
-                resultMessage = ResultMessage(
-                    title: "Google Timeline Import",
-                    text: "The import failed: \(error.localizedDescription)")
-            }
+    private func importGoogleTimeline(from timelineFileURL: URL) {
+        runFileImport(from: timelineFileURL, kind: .googleTimeline) {
+            let newLeafCellCount = try await googleTimelineImporter.importTimeline(from: timelineFileURL)
+            return "Imported \(googleTimelineImporter.totalLocationCount) locations with \(newLeafCellCount) new cells."
+        } afterImport: {
             selectedCell.reloadSelectedVisitedCell()
             reloadHexagonOverlays()
             updateRepeatedFlashing()
+        }
+    }
+
+    /// Runs an import of a file from the file picker, and shows the result in an alert.
+    /// The app can read the picked file only while it has security-scoped access to it,
+    /// so the access starts before `importFile` and stops after it.
+    /// - `importFile` does the import and returns the text of the result alert.
+    /// - `afterImport` updates the map; it also runs after a failed import.
+    private func runFileImport(
+        from pickedFileURL: URL,
+        kind: FileImportKind,
+        importFile: @escaping () async throws -> String,
+        afterImport: @escaping () -> Void
+    ) {
+        guard pickedFileURL.startAccessingSecurityScopedResource() else {
+            resultMessage = ResultMessage(
+                title: kind.resultTitle,
+                text: "The import failed: the app cannot read \"\(pickedFileURL.lastPathComponent)\".")
+            return
+        }
+        Task {
+            defer { pickedFileURL.stopAccessingSecurityScopedResource() }
+            do {
+                let resultText = try await importFile()
+                resultMessage = ResultMessage(title: kind.resultTitle, text: resultText)
+            } catch {
+                print("\(kind.resultTitle) failed: \(error)")
+                resultMessage = ResultMessage(
+                    title: kind.resultTitle,
+                    text: "The import failed: \(error.localizedDescription)")
+            }
+            afterImport()
         }
     }
 }
