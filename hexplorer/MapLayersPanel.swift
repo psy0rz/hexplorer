@@ -3,7 +3,7 @@ import SwiftUI
 /// The bottom panel where the user selects the map style and the labels.
 struct MapLayersPanel: View {
     @Bindable var settings: MapLayerSettings
-    var onClose: (() -> Void)? = nil
+    let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -11,7 +11,7 @@ struct MapLayersPanel: View {
                 Label("Map", systemImage: "square.2.layers.3d")
                     .font(.headline)
                 Spacer()
-                PanelCloseButton { onClose?() }
+                PanelCloseButton(onClose: onClose)
             }
             Divider()
             Picker("Map Style", selection: $settings.mapStyle) {

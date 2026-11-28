@@ -2,7 +2,7 @@ import SwiftUI
 
 struct FilterOptionsPanel: View {
     @Bindable var filter: FilterState
-    var onClose: (() -> Void)? = nil
+    let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -16,7 +16,7 @@ struct FilterOptionsPanel: View {
                     .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
                     .accessibilityLabel("Reset \(filter.mode.rawValue) to defaults")
-                PanelCloseButton { onClose?() }
+                PanelCloseButton(onClose: onClose)
             }
             Divider()
             Picker("Mode", selection: $filter.mode) {
@@ -39,7 +39,6 @@ struct FilterOptionsPanel: View {
     /// For ages a lower value is denser, so the segments run full → partial; for amounts
     /// a higher value is denser, so they run partial → full.
     private var modeControls: some View {
-        let colors = OverlayColors.shared
         let partialSegmentColor = Color.secondary.opacity(0.3)
         let stops = filter.mode.stops
         let lowerValueIsDenser = filter.mode.lowerValueIsDenser
@@ -48,9 +47,9 @@ struct FilterOptionsPanel: View {
             upperStopIndex: $filter.activeThumbStopIndices.upper,
             stopCount: stops.count,
             stopLabel: { stops[$0].label },
-            lowerSegmentColor: lowerValueIsDenser ? colors.full : partialSegmentColor,
-            middleSegmentColor: colors.dense,
-            upperSegmentColor: lowerValueIsDenser ? partialSegmentColor : colors.full
+            lowerSegmentColor: lowerValueIsDenser ? OverlayColors.full : partialSegmentColor,
+            middleSegmentColor: OverlayColors.dense,
+            upperSegmentColor: lowerValueIsDenser ? partialSegmentColor : OverlayColors.full
         )
     }
 }

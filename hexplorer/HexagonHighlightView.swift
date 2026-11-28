@@ -8,8 +8,9 @@ struct HexagonHighlightView: View {
 
     var body: some View {
         // The screen points come from the map view, which SwiftUI does not observe.
-        // This read makes SwiftUI draw the view again at each map move.
-        let _ = selectedCellState.mapViewportVersion
+        // This read makes SwiftUI draw the view again at each map move. Without a selection
+        // there is nothing to draw, so the view does not read it and does not redraw.
+        let _ = selectedCellState.tappedCoordinate != nil ? selectedCellState.mapViewportVersion : 0
         let cellBoundaryScreenPoints = selectedCellState.selectedCellBoundary.map { boundaryCoordinate in
             mapView.convert(boundaryCoordinate, toPointTo: mapView)
         }

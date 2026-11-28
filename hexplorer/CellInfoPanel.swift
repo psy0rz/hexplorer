@@ -3,8 +3,8 @@ import SwiftyH3
 
 struct CellInfoPanel: View {
     let selectedCellState: SelectedCellState
-    var onDelete: (() -> Void)? = nil
-    var onAddFlag: (() -> Void)? = nil
+    let onDelete: () -> Void
+    let onAddFlag: () -> Void
 
     @State private var showDeleteConfirmation = false
     /// The text of the alert after a failed delete, or nil when no alert shows.
@@ -199,11 +199,11 @@ struct CellInfoPanel: View {
                         deleteFailureText = "The visits in this cell were not deleted: \(error.localizedDescription)"
                     }
                     selectedCellState.reselect(at: resolution)
-                    onDelete?()
+                    onDelete()
                 }
             }
             Button {
-                onAddFlag?()
+                onAddFlag()
             } label: {
                 Image(systemName: "flag")
                     .font(.body)

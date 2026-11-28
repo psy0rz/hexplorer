@@ -1,21 +1,9 @@
 import ActivityKit
 import Foundation
 
-/// The data of the tracking Live Activity on the Lock Screen and in the Dynamic Island.
-/// The widget extension has an identical copy in HexplorerWidgets/TrackingActivityAttributes.swift:
-/// ActivityKit matches the two by name, so keep both the same.
-struct TrackingActivityAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
-        /// The number of res-13 cells in this tracking session that were not visited before.
-        var newCellCount: Int
-    }
-
-    /// When tracking started. The system counts the duration from this date, so the app
-    /// does not have to update the activity every second.
-    var trackingStartDate: Date
-}
-
 /// Starts, updates and ends the tracking Live Activity.
+/// Its data type `TrackingActivityAttributes` is in HexplorerWidgets/TrackingActivityAttributes.swift,
+/// which is a member of both the app and the widget extension.
 @MainActor
 final class TrackingLiveActivityController {
     static let shared = TrackingLiveActivityController()

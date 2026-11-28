@@ -1,6 +1,10 @@
 import Foundation
 import GRDB
+import OSLog
 import SwiftyH3
+
+/// Debug messages about the database writes. They show in the Xcode console and in Console.app.
+nonisolated private let cellStoreLogger = Logger(subsystem: "hexplorer", category: "CellStore")
 
 struct VisitedCell: Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "visitedCell"
@@ -189,7 +193,7 @@ final class CellStore {
                 }
             }
         }
-        print("recordVisits: locations=\(visits.count), inserted=\(insertedRowCount), updated=\(updatedRowCount), unchangedLocations=\(unchangedLocationCount), took \(recordStartTime.duration(to: .now))")
+        cellStoreLogger.debug("recordVisits: locations=\(visits.count), inserted=\(insertedRowCount), updated=\(updatedRowCount), unchangedLocations=\(unchangedLocationCount), took \(recordStartTime.duration(to: .now))")
         return newLeafCellIDs
     }
 
@@ -286,7 +290,6 @@ final class CellStore {
     /// Nonisolated, so a large import can run off the main thread.
     @discardableResult
     nonisolated func importDatabase(from sourceURL: URL) throws -> Int {
-        print("importing db")
         // Copy the file into the app's temp sandbox first. SQLite's C-level file
         // operations cannot use a security-scoped URL directly, even after
         // startAccessingSecurityScopedResource() is called.
@@ -314,7 +317,6 @@ final class CellStore {
                 return .commit
             }
         }
-        print("import db done")
         return try databasePool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM visitedCell WHERE \(Self.resolutionSQL) = ?",
                              arguments: [Self.leafResolution.rawValue]) ?? 0

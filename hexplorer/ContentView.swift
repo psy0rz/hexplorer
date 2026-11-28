@@ -102,187 +102,11 @@ struct ContentView: View {
                     .edgesIgnoringSafeArea(.all)
             }
 
-
-            VStack {
-                Spacer()
-                // One container, so SwiftUI renders the glass of the three buttons together.
-                GlassEffectContainer {
-                    HStack(spacing: 16) {
-                        ////tracking button
-                        Button(action: toggleTracking) {
-                            // The icon shows the state: a location arrow while tracking, a crossed-out one when not.
-                            Image(systemName: tracker.isTracking ? "location.fill" : "location.slash.fill")
-                                .contentTransition(.symbolEffect(.replace))
-                                .font(.headline)
-                                .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
-                                .padding()
-                                .foregroundStyle(.white)
-                                .glassEffect(.regular.tint(tracker.isTracking ? .red : .green).interactive(), in: .circle)
-                        }
-                        .accessibilityLabel(tracker.isTracking ? "Stop tracking" : "Start tracking")
-                        .sensoryFeedback(trigger: tracker.isTracking) { _, isTrackingNow in
-                            isTrackingNow ? .start : .stop
-                        }
-                        ////filter options
-                        Button(action: { activePanel = activePanel == .filterOptions ? nil : .filterOptions }) {
-                            // The active display mode, so it is clear what the map colors mean.
-                            Image(systemName: filterState.mode.systemImage)
-                                .font(.headline)
-                                // Same size for each icon, so the button does not change width with the mode.
-                                .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
-                                .padding()
-                                // The app tint color, the same as the icons of the map controls in MapView.
-                                .foregroundStyle(.tint)
-                                .glassEffect(.regular.interactive(), in: .circle)
-                        }
-                        .accessibilityLabel("Display mode: \(filterState.mode.rawValue)")
-                        ////menu
-                        Menu {
-                            Button(action: exportDatabase) {
-                                Label("Export Database", systemImage: "square.and.arrow.up")
-                            }
-                            Button(action: {
-                                fileImportKind = .database
-                                showImportPicker = true
-                            }) {
-                                Label("Import Database", systemImage: "square.and.arrow.down")
-                            }
-                            .disabled(importIsRunning)
-                            Button(action: {
-                                fileImportKind = .googleTimeline
-                                showImportPicker = true
-                            }) {
-                                Label("Import Google Timeline", systemImage: "clock.arrow.circlepath")
-                            }
-                            .disabled(importIsRunning)
-                            Button(role: .destructive, action: {
-                                requestYesConfirmation(for: YesConfirmedAction(
-                                    title: "Clear Database",
-                                    warningMessage: "This deletes all visited cells and all flags. You cannot undo this. Type \"yes\" to confirm.",
-                                    confirmButtonTitle: "Clear",
-                                    run: clearDatabase))
-                            }) {
-                                Label("Clear Database", systemImage: "trash")
-                            }
-                            .disabled(importIsRunning)
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .font(.headline)
-                                .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
-                                .padding()
-                                // The app tint color, the same as the icons of the map controls in MapView.
-                                .foregroundStyle(.tint)
-                                .glassEffect(.regular.interactive(), in: .circle)
-                        }
-                    }
-                }
-                .padding(.bottom, 40)
-            }
-
-            // Bottom panel — cell info or flag editor, never both.
-            VStack {
-                Spacer()
-                if selectedCell.selectedCellIndex != nil, activePanel == nil {
-                    CellInfoPanel(
-                        selectedCellState: selectedCell,
-                        onDelete: {
-                            reloadHexagonOverlays()
-                            // The selected cell stays the same, so the change of the selection does not
-                            // update the flash pattern: the deleted cells would keep flashing.
-                            updateRepeatedFlashing()
-                        },
-                        onAddFlag: {
-                            guard let tappedCoordinate = selectedCell.tappedCoordinate else { return }
-                            activePanel = .flagEditor(MapFlag(coordinate: tappedCoordinate), isNewFlag: true)
-                        }
-                    )
-                } else if case .flagEditor(let editedFlag, let isNewFlag) = activePanel {
-                    FlagEditorPanel(
-                        flag: editedFlag,
-                        isNewFlag: isNewFlag,
-                        onSave: {
-                            mapView?.syncFlagAnnotations()
-                            activePanel = nil
-                            // A new flag is made from the cell panel. After the save, the map shows
-                            // the flag, not the cell panel again.
-                            selectedCell.clear()
-                        },
-                        onCancel: {
-                            activePanel = nil
-                        },
-                        onDelete: {
-                            mapView?.syncFlagAnnotations()
-                            activePanel = nil
-                        }
-                    )
-                    .id(editedFlag.id)
-                } else if activePanel == .filterOptions {
-                    FilterOptionsPanel(filter: filterState, onClose: { activePanel = nil })
-                } else if activePanel == .mapLayers {
-                    MapLayersPanel(settings: mapLayerSettings, onClose: { activePanel = nil })
-                }
-            }
-            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: selectedCell.selectedCellIndex != nil)
-            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: activePanel != nil)
-            .allowsHitTesting(selectedCell.selectedCellIndex != nil || activePanel != nil)
-
-            // While tracking, a pill at the top left with the number of new cells in this session.
-            if tracker.isTracking {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(.red)
-                        .frame(width: 8, height: 8)
-                    Text("Tracking · \(tracker.sessionNewCellCount) new cells")
-                        .contentTransition(.numericText())
-                }
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .glassEffect(.regular, in: .capsule)
-                .animation(.default, value: tracker.sessionNewCellCount)
-                .accessibilityElement(children: .combine)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                // The same height as the map controls at the top right of MapView.
-                .padding(.top, 60)
-                .padding(.leading, 10)
-                .transition(.opacity)
-                .allowsHitTesting(false)
-            }
-
-            // While a Google Timeline import runs, a pill at the top with the progress.
-            if googleTimelineImporter.isImporting {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    if googleTimelineImporter.totalLocationCount == 0 {
-                        Text("Reading Google Timeline…")
-                    } else {
-                        Text("Importing \(googleTimelineImporter.recordedLocationCount) of \(googleTimelineImporter.totalLocationCount) locations")
-                            .contentTransition(.numericText())
-                    }
-                }
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .glassEffect(.regular, in: .capsule)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.top, 8)
-                .transition(.opacity)
-                .allowsHitTesting(false)
-            }
-
-            // A short message at the top after the user turns tracking on or off.
-            if trackingToastIsShown {
-                Label(tracker.isTracking ? "Tracking On" : "Tracking Off",
-                      systemImage: tracker.isTracking ? "location.fill" : "location.slash.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(.regular, in: .capsule)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .allowsHitTesting(false)
-            }
+            bottomButtonBar
+            bottomPanel
+            trackingPill
+            timelineImportPill
+            trackingToast
         }
         .onChange(of: selectedCell.selectedCellIndex) { _, newSelectedCellIndex in
             // A tap on a cell closes the open panel, so the cell panel shows.
@@ -300,7 +124,9 @@ struct ContentView: View {
             selectedCell.reloadSelectedVisitedCell()
             // When the app is not active, nobody sees the map. The reload on activation shows the new cells.
             guard scenePhase == .active else { return }
-            reloadHexagonOverlays()
+            if let mapView {
+                VisitedHexagonOverlays.shared.reloadHexagons(on: mapView, ifLoadedAreaContainsAnyOf: tracker.lastFlushedCoordinates)
+            }
             // New visits can change the trail.
             updateRepeatedFlashing()
         }
@@ -324,7 +150,7 @@ struct ContentView: View {
         .fileExporter(
             isPresented: $showExportPicker,
             document: exportDocument,
-            contentType: .data,
+            contentType: .sqliteDatabase,
             defaultFilename: "hexplorer.sqlite"
         ) { _ in
             exportDocument = nil
@@ -374,6 +200,200 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) {}
         } message: { confirmedAction in
             Text(confirmedAction.warningMessage)
+        }
+    }
+
+    /// The three round buttons at the bottom: tracking, display mode, and the menu.
+    @ViewBuilder
+    private var bottomButtonBar: some View {
+        VStack {
+            Spacer()
+            // One container, so SwiftUI renders the glass of the three buttons together.
+            GlassEffectContainer {
+                HStack(spacing: 16) {
+                    Button(action: toggleTracking) {
+                        // The icon shows the state: a location arrow while tracking, a crossed-out one when not.
+                        Image(systemName: tracker.isTracking ? "location.fill" : "location.slash.fill")
+                            .contentTransition(.symbolEffect(.replace))
+                            .font(.headline)
+                            .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
+                            .padding()
+                            .foregroundStyle(.white)
+                            .glassEffect(.regular.tint(tracker.isTracking ? .red : .green).interactive(), in: .circle)
+                    }
+                    .accessibilityLabel(tracker.isTracking ? "Stop tracking" : "Start tracking")
+                    .sensoryFeedback(trigger: tracker.isTracking) { _, isTrackingNow in
+                        isTrackingNow ? .start : .stop
+                    }
+                    Button(action: { activePanel = activePanel == .filterOptions ? nil : .filterOptions }) {
+                        // The active display mode, so it is clear what the map colors mean.
+                        Image(systemName: filterState.mode.systemImage)
+                            .font(.headline)
+                            // Same size for each icon, so the button does not change width with the mode.
+                            .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
+                            .padding()
+                            // The app tint color, the same as the icons of the map controls in MapView.
+                            .foregroundStyle(.tint)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                    }
+                    .accessibilityLabel("Display mode: \(filterState.mode.rawValue)")
+                    Menu {
+                        Button(action: exportDatabase) {
+                            Label("Export Database", systemImage: "square.and.arrow.up")
+                        }
+                        Button(action: {
+                            fileImportKind = .database
+                            showImportPicker = true
+                        }) {
+                            Label("Import Database", systemImage: "square.and.arrow.down")
+                        }
+                        .disabled(importIsRunning)
+                        Button(action: {
+                            fileImportKind = .googleTimeline
+                            showImportPicker = true
+                        }) {
+                            Label("Import Google Timeline", systemImage: "clock.arrow.circlepath")
+                        }
+                        .disabled(importIsRunning)
+                        Button(role: .destructive, action: {
+                            requestYesConfirmation(for: YesConfirmedAction(
+                                title: "Clear Database",
+                                warningMessage: "This deletes all visited cells and all flags. You cannot undo this. Type \"yes\" to confirm.",
+                                confirmButtonTitle: "Clear",
+                                run: clearDatabase))
+                        }) {
+                            Label("Clear Database", systemImage: "trash")
+                        }
+                        .disabled(importIsRunning)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.headline)
+                            .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
+                            .padding()
+                            // The app tint color, the same as the icons of the map controls in MapView.
+                            .foregroundStyle(.tint)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                    }
+                }
+            }
+            .padding(.bottom, 40)
+        }
+    }
+
+    /// The panel at the bottom: cell info, flag editor, display mode or map layers. Only one shows at a time.
+    @ViewBuilder
+    private var bottomPanel: some View {
+        VStack {
+            Spacer()
+            if selectedCell.selectedCellIndex != nil, activePanel == nil {
+                CellInfoPanel(
+                    selectedCellState: selectedCell,
+                    onDelete: {
+                        reloadHexagonOverlays()
+                        // The selected cell stays the same, so the change of the selection does not
+                        // update the flash pattern: the deleted cells would keep flashing.
+                        updateRepeatedFlashing()
+                    },
+                    onAddFlag: {
+                        guard let tappedCoordinate = selectedCell.tappedCoordinate else { return }
+                        activePanel = .flagEditor(MapFlag(coordinate: tappedCoordinate), isNewFlag: true)
+                    }
+                )
+            } else if case .flagEditor(let editedFlag, let isNewFlag) = activePanel {
+                FlagEditorPanel(
+                    flag: editedFlag,
+                    isNewFlag: isNewFlag,
+                    onSave: {
+                        mapView?.syncFlagAnnotations()
+                        activePanel = nil
+                        // A new flag is made from the cell panel. After the save, the map shows
+                        // the flag, not the cell panel again.
+                        selectedCell.clear()
+                    },
+                    onCancel: {
+                        activePanel = nil
+                    },
+                    onDelete: {
+                        mapView?.syncFlagAnnotations()
+                        activePanel = nil
+                    }
+                )
+                .id(editedFlag.id)
+            } else if activePanel == .filterOptions {
+                FilterOptionsPanel(filter: filterState, onClose: { activePanel = nil })
+            } else if activePanel == .mapLayers {
+                MapLayersPanel(settings: mapLayerSettings, onClose: { activePanel = nil })
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: selectedCell.selectedCellIndex != nil)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: activePanel != nil)
+        .allowsHitTesting(selectedCell.selectedCellIndex != nil || activePanel != nil)
+    }
+
+    /// While tracking, a pill at the top left with the number of new cells in this session.
+    @ViewBuilder
+    private var trackingPill: some View {
+        if tracker.isTracking {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(.red)
+                    .frame(width: 8, height: 8)
+                Text("Tracking · \(tracker.sessionNewCellCount) new cells")
+                    .contentTransition(.numericText())
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: .capsule)
+            .animation(.default, value: tracker.sessionNewCellCount)
+            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // The same height as the map controls at the top right of MapView.
+            .padding(.top, 60)
+            .padding(.leading, 10)
+            .transition(.opacity)
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// While a Google Timeline import runs, a pill at the top with the progress.
+    @ViewBuilder
+    private var timelineImportPill: some View {
+        if googleTimelineImporter.isImporting {
+            HStack(spacing: 8) {
+                ProgressView()
+                if googleTimelineImporter.totalLocationCount == 0 {
+                    Text("Reading Google Timeline…")
+                } else {
+                    Text("Importing \(googleTimelineImporter.recordedLocationCount) of \(googleTimelineImporter.totalLocationCount) locations")
+                        .contentTransition(.numericText())
+                }
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: .capsule)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(.top, 8)
+            .transition(.opacity)
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// A short message at the top after the user turns tracking on or off.
+    @ViewBuilder
+    private var trackingToast: some View {
+        if trackingToastIsShown {
+            Label(tracker.isTracking ? "Tracking On" : "Tracking Off",
+                  systemImage: tracker.isTracking ? "location.fill" : "location.slash.fill")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .capsule)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
         }
     }
 
@@ -527,27 +547,29 @@ struct ContentView: View {
     }
 }
 
-
-/// A simple FileDocument wrapper for exporting the SQLite database.
+/// The SQLite database file for the file exporter.
 struct DatabaseDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.data] }
+    static var readableContentTypes: [UTType] { [.sqliteDatabase] }
 
-    let data: Data
+    /// The exported copy of the database. The exporter reads it only when it writes the file,
+    /// so a large database is not loaded into memory first.
+    let databaseFileURL: URL
 
-    /// Throws when the file cannot be read, so the export does not write an empty file.
+    /// Throws when the file does not exist, so the export does not write an empty file.
     init(url: URL) throws {
-        self.data = try Data(contentsOf: url)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileNoSuchFile) }
+        databaseFileURL = url
     }
 
+    /// The app only exports this document; it never opens one.
     init(configuration: ReadConfiguration) throws {
-        self.data = configuration.file.regularFileContents ?? Data()
+        throw CocoaError(.featureUnsupported)
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
+        try FileWrapper(url: databaseFileURL)
     }
 }
-
 
 #Preview {
     ContentView()

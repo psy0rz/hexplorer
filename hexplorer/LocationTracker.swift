@@ -1,6 +1,10 @@
 import Foundation
 import CoreLocation
+import OSLog
 import SwiftyH3
+
+/// Debug messages about the location fixes. They show in the Xcode console and in Console.app.
+nonisolated private let locationLogger = Logger(subsystem: "hexplorer", category: "LocationTracker")
 
 @MainActor
 @Observable
@@ -28,6 +32,8 @@ final class LocationTracker {
 
     private(set) var isTracking = false
     private(set) var flushCount = 0
+    /// The coordinates that the last flush wrote, so the map can skip a reload for visits outside its area.
+    private(set) var lastFlushedCoordinates: [CLLocationCoordinate2D] = []
 
     /// The number of res-13 cells in this tracking session that were not visited before.
     private(set) var sessionNewCellCount = 0
@@ -78,7 +84,7 @@ final class LocationTracker {
                     // A negative value means the fix has no valid coordinate.
                     guard location.horizontalAccuracy >= 0,
                           location.horizontalAccuracy <= Self.maximumHorizontalAccuracy else {
-                        print("Rejected location: horizontalAccuracy=\(location.horizontalAccuracy) m")
+                        locationLogger.debug("Rejected location: horizontalAccuracy=\(location.horizontalAccuracy) m")
                         continue
                     }
 
@@ -153,6 +159,7 @@ final class LocationTracker {
             if !newLeafCellIDs.isEmpty {
                 TrackingLiveActivityController.shared.update(newCellCount: sessionNewCellCount)
             }
+            lastFlushedCoordinates = locationsToWrite.map(\.coordinate)
             flushCount += 1
         } catch {
             print("Failed to record visits: \(error)")

@@ -6,9 +6,9 @@ struct FlagEditorPanel: View {
     let flag: MapFlag
     /// True when the flag is not stored yet: saving adds it, and there is no delete button.
     let isNewFlag: Bool
-    var onSave: (() -> Void)? = nil
-    var onCancel: (() -> Void)? = nil
-    var onDelete: (() -> Void)? = nil
+    let onSave: () -> Void
+    let onCancel: () -> Void
+    let onDelete: () -> Void
 
     @State private var label: String
     @State private var color: FlagColor
@@ -20,9 +20,9 @@ struct FlagEditorPanel: View {
 
     init(flag: MapFlag,
          isNewFlag: Bool,
-         onSave: (() -> Void)? = nil,
-         onCancel: (() -> Void)? = nil,
-         onDelete: (() -> Void)? = nil) {
+         onSave: @escaping () -> Void,
+         onCancel: @escaping () -> Void,
+         onDelete: @escaping () -> Void) {
         self.flag      = flag
         self.isNewFlag = isNewFlag
         self.onSave    = onSave
@@ -43,7 +43,9 @@ struct FlagEditorPanel: View {
         }
         .bottomPanelStyle()
         .contentShape(Rectangle())
-        .onTapGesture {}   // prevent tap-through dismissing the underlying cell selection
+        // A tap on the panel does nothing, the same as on the cell panel: a tap that misses
+        // a control must not reach the map below. The close button closes the panel.
+        .onTapGesture {}
         .alert("Flag Not Saved", item: $saveFailureText) { _ in
             Button("OK", role: .cancel) {}
         } message: { shownFailureText in
@@ -67,7 +69,7 @@ struct FlagEditorPanel: View {
             }
             .font(.headline)
             Spacer()
-            PanelCloseButton { onCancel?() }
+            PanelCloseButton(onClose: onCancel)
         }
     }
 
@@ -76,7 +78,6 @@ struct FlagEditorPanel: View {
         TextField("Label (optional)", text: $label)
             .textFieldStyle(.roundedBorder)
             .font(.subheadline)
-            .onTapGesture {}
 
         // Color swatches
         HStack(spacing: 10) {
@@ -125,7 +126,7 @@ struct FlagEditorPanel: View {
                     Button("Delete", role: .destructive) {
                         do {
                             try FlagStore.shared.removeFlag(id: flag.id)
-                            onDelete?()
+                            onDelete()
                         } catch {
                             print("Failed to delete a flag: \(error)")
                             saveFailureText = "The flag was not deleted: \(error.localizedDescription)"
@@ -159,7 +160,7 @@ struct FlagEditorPanel: View {
             } else {
                 try FlagStore.shared.updateFlag(editedFlag)
             }
-            onSave?()
+            onSave()
         } catch {
             print("Failed to save a flag: \(error)")
             saveFailureText = "The flag was not saved: \(error.localizedDescription)"

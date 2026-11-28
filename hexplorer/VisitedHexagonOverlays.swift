@@ -1,6 +1,10 @@
 import SwiftUI
 import MapKit
+import OSLog
 import SwiftyH3
+
+/// Debug messages about the overlay loads. They show in the Xcode console and in Console.app.
+nonisolated private let overlayLogger = Logger(subsystem: "hexplorer", category: "VisitedHexagonOverlays")
 
 /// Target hexagon edge length in screen points.
 private let targetEdgePixels: Double = 15
@@ -41,7 +45,7 @@ final class VisitedHexagonOverlays {
     /// from bottom to top; `insert(_:for:replacing:on:)` depends on it.
     ///
     /// Each visited cell is in two layers: the halo layer, and the layer of its density.
-    /// `densityLayer(for:resolution:)` gives the density from the active filter mode.
+    /// `DensityClassifier` gives the density from the active filter mode.
     /// Two adjacent cells share an edge. When they have different densities, both layers
     /// draw that edge, and the line of the higher (denser) layer is on top.
     private enum OverlayLayer: CaseIterable {
@@ -88,29 +92,36 @@ final class VisitedHexagonOverlays {
         mapViewportDidChange(mapView)
     }
 
+    /// Discards the loaded cells and loads them again, but only when one of the coordinates is in
+    /// the loaded area. New visits change only the cells that contain them, so visits outside the
+    /// loaded area do not change the overlays.
+    func reloadHexagons(on mapView: MKMapView, ifLoadedAreaContainsAnyOf visitedCoordinates: [CLLocationCoordinate2D]) {
+        guard visitedCoordinates.contains(where: { loadedMapRect.contains(MKMapPoint($0)) }) else { return }
+        reloadHexagons(on: mapView)
+    }
+
     /// Returns the renderer for one of the overlays of this class, or `nil` for other overlays.
     func renderer(for overlay: any MKOverlay) -> MKOverlayRenderer? {
         guard let multiPolygon = overlay as? MKMultiPolygon,
               let layer = OverlayLayer.allCases.first(where: { contentByLayer[$0]?.overlay === multiPolygon })
         else { return nil }
 
-        let colors = OverlayColors.shared
         let renderer = MKMultiPolygonRenderer(multiPolygon: multiPolygon)
         switch layer {
         case .halo:
-            renderer.strokeColor = UIColor(colors.halo)
-            renderer.lineWidth = colors.haloWidth
+            renderer.strokeColor = UIColor(OverlayColors.halo)
+            renderer.lineWidth = OverlayColors.haloWidth
         case .partial:
-            renderer.strokeColor = UIColor(colors.partial)
-            renderer.lineWidth = colors.partialWidth
+            renderer.strokeColor = UIColor(OverlayColors.partial)
+            renderer.lineWidth = OverlayColors.partialWidth
         case .dense:
-            renderer.fillColor = UIColor(colors.denseFill)
-            renderer.strokeColor = UIColor(colors.dense)
-            renderer.lineWidth = colors.denseWidth
+            renderer.fillColor = UIColor(OverlayColors.denseFill)
+            renderer.strokeColor = UIColor(OverlayColors.dense)
+            renderer.lineWidth = OverlayColors.denseWidth
         case .full:
-            renderer.fillColor = UIColor(colors.fullFill)
-            renderer.strokeColor = UIColor(colors.full)
-            renderer.lineWidth = colors.fullWidth
+            renderer.fillColor = UIColor(OverlayColors.fullFill)
+            renderer.strokeColor = UIColor(OverlayColors.full)
+            renderer.lineWidth = OverlayColors.fullWidth
         }
         return renderer
     }
@@ -135,6 +146,7 @@ final class VisitedHexagonOverlays {
         let visitedByID = CellStore.shared.visitedCells(among: Set(candidateCells.map { $0.id }))
 
         // The polygons go to MapKit; the cell IDs let `updateOverlays` find the changed layers.
+        let densityClassifier = DensityClassifier(filter: FilterState.shared, resolution: resolution)
         var polygonsByLayer: [OverlayLayer: [MKPolygon]] = [:]
         var cellIDsByLayer: [OverlayLayer: Set<UInt64>] = [:]
         for cell in candidateCells {
@@ -144,7 +156,7 @@ final class VisitedHexagonOverlays {
 
             let polygon = MKPolygon(points: boundary, count: boundary.count)
             // The same polygon goes into the halo layer and into its density layer.
-            for layer in [OverlayLayer.halo, Self.densityLayer(for: visitedCell, resolution: resolution)] {
+            for layer in [OverlayLayer.halo, densityClassifier.densityLayer(for: visitedCell)] {
                 polygonsByLayer[layer, default: []].append(polygon)
                 cellIDsByLayer[layer, default: []].insert(cell.id)
             }
@@ -155,7 +167,7 @@ final class VisitedHexagonOverlays {
         loadedResolution = resolution
 
         let cellCounts = OverlayLayer.allCases.map { "\($0)=\(cellIDsByLayer[$0]?.count ?? 0)" }.joined(separator: ", ")
-        print("loadHexagons: res=\(resolution.rawValue), candidates=\(candidateCells.count), \(cellCounts), changed=[\(changedLayers.map { "\($0)" }.joined(separator: ", "))], took \(loadStartTime.duration(to: .now))")
+        overlayLogger.debug("loadHexagons: res=\(resolution.rawValue), candidates=\(candidateCells.count), \(cellCounts), changed=[\(changedLayers.map { "\($0)" }.joined(separator: ", "))], took \(loadStartTime.duration(to: .now))")
     }
 
     /// Replaces only the layers whose cells changed, and returns them. A new overlay goes directly
@@ -209,33 +221,45 @@ final class VisitedHexagonOverlays {
         }
     }
 
-    /// Returns the density layer of a visited cell (`partial`, `dense` or `full`, never `halo`),
-    /// from the filter mode and the thumb positions in `FilterState`.
-    private static func densityLayer(for visitedCell: VisitedCell, resolution: H3Cell.Resolution) -> OverlayLayer {
-        let filter = FilterState.shared
-        let mode = filter.mode
-        let thumbStopIndices = filter.thumbStopIndices(of: mode)
-        let lowerThumbValue = mode.stops[thumbStopIndices.lower].value
-        let upperThumbValue = mode.stops[thumbStopIndices.upper].value
+    /// Gives each visited cell its density layer (`partial`, `dense` or `full`, never `halo`).
+    /// It reads the filter mode, the thumb values and the current time once, when it is made,
+    /// so one load does not read them again for each cell.
+    private struct DensityClassifier {
+        let mode: FilterMode
+        let lowerThumbValue: Double
+        let upperThumbValue: Double
+        let resolution: H3Cell.Resolution
+        /// The time that the ages are counted to.
+        let classificationDate = Date()
 
-        // The value of the cell that the mode compares with the thumbs, in the unit of the stops.
-        let cellValue: Double = switch mode {
-        case .time:       Date().timeIntervalSince(visitedCell.lastVisitedAt)
-        case .discovered: Date().timeIntervalSince(visitedCell.firstVisitedAt)
-        case .coverage:   explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: resolution)
-        case .visits:     Double(visitedCell.visitCount)
+        init(filter: FilterState, resolution: H3Cell.Resolution) {
+            mode = filter.mode
+            let thumbStopIndices = filter.thumbStopIndices(of: mode)
+            lowerThumbValue = mode.stops[thumbStopIndices.lower].value
+            upperThumbValue = mode.stops[thumbStopIndices.upper].value
+            self.resolution = resolution
         }
 
-        if mode.lowerValueIsDenser {
-            // Ages: younger is denser.
-            if cellValue <= lowerThumbValue { return .full }
-            if cellValue <= upperThumbValue { return .dense }
-        } else {
-            // Amounts, such as the exploration score or the visit count: more is denser.
-            if cellValue >= upperThumbValue { return .full }
-            if cellValue >= lowerThumbValue { return .dense }
+        func densityLayer(for visitedCell: VisitedCell) -> OverlayLayer {
+            // The value of the cell that the mode compares with the thumbs, in the unit of the stops.
+            let cellValue: Double = switch mode {
+            case .time:       classificationDate.timeIntervalSince(visitedCell.lastVisitedAt)
+            case .discovered: classificationDate.timeIntervalSince(visitedCell.firstVisitedAt)
+            case .coverage:   VisitedHexagonOverlays.explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: resolution)
+            case .visits:     Double(visitedCell.visitCount)
+            }
+
+            if mode.lowerValueIsDenser {
+                // Ages: younger is denser.
+                if cellValue <= lowerThumbValue { return .full }
+                if cellValue <= upperThumbValue { return .dense }
+            } else {
+                // Amounts, such as the exploration score or the visit count: more is denser.
+                if cellValue >= upperThumbValue { return .full }
+                if cellValue >= lowerThumbValue { return .dense }
+            }
+            return .partial
         }
-        return .partial
     }
 
     /// The exploration score of a cell, from 0 to 1: `log(visitedLeaves) / log(leafCount)`, where
