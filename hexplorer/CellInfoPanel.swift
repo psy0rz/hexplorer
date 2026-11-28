@@ -11,16 +11,12 @@ struct CellInfoPanel: View {
     private var info: VisitedCell? { state.selectedCellInfo }
     private var resolution: Int { state.selectedCellResolution }
 
-    private static let edgeLengthKm: [Double] = [
-        1107.71, 418.68, 158.24, 59.81, 22.61, 8.54,
-        3.23, 1.22, 0.46, 0.17, 0.066, 0.025,
-        0.0095, 0.0036, 0.0014, 0.0005
-    ]
-
+    /// The average edge length of a cell at the selected resolution, from H3.
     private var edgeLength: String {
-        let km = Self.edgeLengthKm[safe: resolution] ?? 0
-        if km >= 1 { return String(format: "~%.1f km", km) }
-        return String(format: "~%.0f m", km * 1000)
+        guard let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return "—" }
+        let edgeLengthMeters = cellResolution.averageHexagonEdgeLength.value
+        if edgeLengthMeters >= 1000 { return String(format: "~%.1f km", edgeLengthMeters / 1000) }
+        return String(format: "~%.0f m", edgeLengthMeters)
     }
 
     private var leafFraction: Double {
@@ -207,11 +203,5 @@ struct CellInfoPanel: View {
             .buttonStyle(.bordered)
 
         }
-    }
-}
-
-private extension Array {
-    subscript(safe index: Int) -> Element? {
-        indices.contains(index) ? self[index] : nil
     }
 }

@@ -7,7 +7,7 @@ final class FlagAnnotation: NSObject, MKAnnotation {
     let flag: MapFlag
 
     @objc dynamic var coordinate: CLLocationCoordinate2D { flag.coordinate }
-    var title: String? { flag.label.isEmpty ? "" : flag.label }
+    var title: String? { flag.label }
 
     init(flag: MapFlag) {
         self.flag = flag
@@ -84,26 +84,20 @@ extension MKMapView {
         }
     }
 
-    /// Makes the flag annotations the same as the flags in `FlagStore`: removes the annotations
-    /// of deleted flags and adds the annotations of new flags.
+    /// Makes the flag annotations the same as the flags in `FlagStore`. An annotation keeps
+    /// a copy of its flag, so the annotations of deleted and of edited flags are removed,
+    /// and the flags without an up-to-date annotation get a new one.
     func syncFlagAnnotations() {
         let storedFlags = FlagStore.shared.flags
         let flagAnnotationsOnMap = annotations.compactMap { $0 as? FlagAnnotation }
 
-        let storedFlagIDs = Set(storedFlags.map(\.id))
-        removeAnnotations(flagAnnotationsOnMap.filter { !storedFlagIDs.contains($0.flag.id) })
+        let storedFlagsByID = Dictionary(uniqueKeysWithValues: storedFlags.map { ($0.id, $0) })
+        let outdatedAnnotations = flagAnnotationsOnMap.filter { storedFlagsByID[$0.flag.id] != $0.flag }
+        removeAnnotations(outdatedAnnotations)
 
-        let flagIDsOnMap = Set(flagAnnotationsOnMap.map(\.flag.id))
-        let missingFlags = storedFlags.filter { !flagIDsOnMap.contains($0.id) }
-        addAnnotations(missingFlags.map { FlagAnnotation(flag: $0) })
-    }
-
-    /// Replaces the annotation of one flag, so the map shows the edited flag.
-    func refreshFlagAnnotation(id flagID: UUID) {
-        guard let editedFlag = FlagStore.shared.flags.first(where: { $0.id == flagID }),
-              let oldAnnotation = annotations.compactMap({ $0 as? FlagAnnotation }).first(where: { $0.flag.id == flagID })
-        else { return }
-        removeAnnotation(oldAnnotation)
-        addAnnotation(FlagAnnotation(flag: editedFlag))
+        let upToDateFlagIDs = Set(flagAnnotationsOnMap.map(\.flag.id))
+            .subtracting(outdatedAnnotations.map(\.flag.id))
+        let flagsWithoutAnnotation = storedFlags.filter { !upToDateFlagIDs.contains($0.id) }
+        addAnnotations(flagsWithoutAnnotation.map { FlagAnnotation(flag: $0) })
     }
 }

@@ -10,38 +10,24 @@ private let h3EdgeLengthMeters: [Double] = (0...15).map { res in
     H3Cell.Resolution(rawValue: Int32(res))!.averageHexagonEdgeLength.value
 }
 
-/// Pick the H3 resolution whose average edge length is closest to `targetEdgePixels`
-/// at the given zoom scale and latitude.
-func h3Resolution(for zoomScale: MKZoomScale, latitude: Double) -> H3Cell.Resolution {
-    let pixelsPerMeter = MKMapPointsPerMeterAtLatitude(latitude) * Double(zoomScale)
-    let maxRes = CellStore.maxResolution // 13
+extension MKMapView {
+    /// The H3 resolution whose average edge length on the screen is closest to `targetEdgePixels`,
+    /// at the current zoom and at the latitude of the map center. Up to `CellStore.maxResolution`.
+    /// `nil` before the map view has a size.
+    var h3ZoomResolution: H3Cell.Resolution? {
+        guard bounds.width > 0, visibleMapRect.width > 0 else { return nil }
+        let zoomScale = Double(bounds.width) / visibleMapRect.width
+        let pixelsPerMeter = MKMapPointsPerMeterAtLatitude(centerCoordinate.latitude) * zoomScale
 
-    var bestRes = 0
-    var bestDiff = Double.infinity
-    for res in 0...maxRes {
-        let edgePixels = h3EdgeLengthMeters[res] * pixelsPerMeter
-        let diff = abs(edgePixels - targetEdgePixels)
-        if diff < bestDiff {
-            bestDiff = diff
-            bestRes = res
+        let nearestResolution = (0...CellStore.maxResolution).min { firstResolution, secondResolution in
+            abs(h3EdgeLengthMeters[firstResolution] * pixelsPerMeter - targetEdgePixels)
+                < abs(h3EdgeLengthMeters[secondResolution] * pixelsPerMeter - targetEdgePixels)
         }
+        return nearestResolution.flatMap { H3Cell.Resolution(rawValue: Int32($0)) }
     }
-    return H3Cell.Resolution(rawValue: Int32(bestRes))!
 }
 
 // MARK: - Overlays
-
-/// How much a visited cell is "explored". `classifyCell` decides the density from the
-/// active filter mode (time, coverage, visits or discovered). Each density has its own overlay layer
-/// and its own colors in `OverlayColors`.
-enum CellDensity {
-    /// Visited a little: only an outline, no fill.
-    case partial
-    /// Visited more: outline and a light fill.
-    case dense
-    /// Visited the most: outline and the strongest fill.
-    case full
-}
 
 /// Shows the visited cells as native MapKit overlays: one overlay for each density, with its
 /// own fill and stroke, on top of one dark halo overlay for all cells. The halo keeps the
@@ -54,17 +40,18 @@ final class VisitedHexagonOverlays {
     /// from bottom to top; `insert(_:for:replacing:on:)` depends on it.
     ///
     /// Each visited cell is in two layers: the halo layer, and the layer of its density.
+    /// `densityLayer(for:resolution:)` gives the density from the active filter mode.
     /// Two adjacent cells share an edge. When they have different densities, both layers
     /// draw that edge, and the line of the higher (denser) layer is on top.
     private enum OverlayLayer: CaseIterable {
         /// All visited cells, as a wide dark line below all other layers. It shows as a thin
         /// dark edge on each side of the light outlines, so they stay visible on light backgrounds.
         case halo
-        /// The partial cells: outline only.
+        /// The cells that are visited a little: outline only.
         case partial
-        /// The dense cells: fill and outline.
+        /// The cells that are visited more: fill and outline.
         case dense
-        /// The full cells: fill and outline, on top of everything.
+        /// The cells that are visited the most: the strongest fill and outline, on top of everything.
         case full
     }
 
@@ -87,12 +74,8 @@ final class VisitedHexagonOverlays {
     /// Loads the cells and updates the overlays if the viewport left the loaded area
     /// or the resolution changed. Otherwise it does nothing.
     func mapViewportDidChange(_ mapView: MKMapView) {
+        guard let resolution = mapView.h3ZoomResolution else { return }
         let visibleMapRect = mapView.visibleMapRect
-        guard mapView.bounds.width > 0, visibleMapRect.width > 0 else { return }
-
-        let zoomScale = MKZoomScale(mapView.bounds.width / CGFloat(visibleMapRect.width))
-        let resolution = h3Resolution(for: zoomScale, latitude: mapView.centerCoordinate.latitude)
-
         if resolution != loadedResolution || !loadedMapRect.contains(visibleMapRect) {
             loadHexagons(around: visibleMapRect, resolution: resolution, on: mapView)
         }
@@ -154,18 +137,13 @@ final class VisitedHexagonOverlays {
         var polygonsByLayer: [OverlayLayer: [MKPolygon]] = [:]
         var cellIDsByLayer: [OverlayLayer: Set<UInt64>] = [:]
         for cell in candidateCells {
-            guard let info = visitedByID[cell.id],
+            guard let visitedCell = visitedByID[cell.id],
                   let boundary = try? cell.boundary.map({ MKMapPoint($0.coordinates) }),
                   !boundary.isEmpty else { continue }
 
             let polygon = MKPolygon(points: boundary, count: boundary.count)
-            let densityLayer: OverlayLayer = switch Self.classifyCell(info: info, resolution: resolution) {
-            case .partial: .partial
-            case .dense:   .dense
-            case .full:    .full
-            }
             // The same polygon goes into the halo layer and into its density layer.
-            for layer in [OverlayLayer.halo, densityLayer] {
+            for layer in [OverlayLayer.halo, Self.densityLayer(for: visitedCell, resolution: resolution)] {
                 polygonsByLayer[layer, default: []].append(polygon)
                 cellIDsByLayer[layer, default: []].insert(cell.id)
             }
@@ -230,31 +208,32 @@ final class VisitedHexagonOverlays {
         }
     }
 
-    /// Gives a visited cell its density, from the filter mode and the slider positions in `FilterState`.
-    private static func classifyCell(info: VisitedCell, resolution: H3Cell.Resolution) -> CellDensity {
+    /// Returns the density layer of a visited cell (`partial`, `dense` or `full`, never `halo`),
+    /// from the filter mode and the slider positions in `FilterState`.
+    private static func densityLayer(for visitedCell: VisitedCell, resolution: H3Cell.Resolution) -> OverlayLayer {
         let filter = FilterState.shared
         switch filter.mode {
         case .time:
-            return density(
-                forAge: Date().timeIntervalSince(info.lastVisitedAt),
+            return densityLayer(
+                forAge: Date().timeIntervalSince(visitedCell.lastVisitedAt),
                 fullMaxAge: FilterState.ageStops[filter.veryRecentAgeStopIndex].value,
                 denseMaxAge: FilterState.ageStops[filter.recentAgeStopIndex].value
             )
         case .discovered:
-            return density(
-                forAge: Date().timeIntervalSince(info.firstVisitedAt),
+            return densityLayer(
+                forAge: Date().timeIntervalSince(visitedCell.firstVisitedAt),
                 fullMaxAge: FilterState.ageStops[filter.newlyDiscoveredAgeStopIndex].value,
                 denseMaxAge: FilterState.ageStops[filter.recentlyDiscoveredAgeStopIndex].value
             )
         case .coverage:
-            return density(
-                forAmount: explorationScore(visitedLeaves: info.visitedLeaves, resolution: resolution),
+            return densityLayer(
+                forAmount: explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: resolution),
                 denseMinimum: FilterState.coverageStops[filter.denseCoverageStopIndex].value,
                 fullMinimum: FilterState.coverageStops[filter.fullCoverageStopIndex].value
             )
         case .visits:
-            return density(
-                forAmount: Double(info.visitCount),
+            return densityLayer(
+                forAmount: Double(visitedCell.visitCount),
                 denseMinimum: FilterState.visitCountStops[filter.denseVisitCountStopIndex].value,
                 fullMinimum: FilterState.visitCountStops[filter.fullVisitCountStopIndex].value
             )
@@ -262,14 +241,14 @@ final class VisitedHexagonOverlays {
     }
 
     /// For ages: younger is denser.
-    private static func density(forAge age: TimeInterval, fullMaxAge: TimeInterval, denseMaxAge: TimeInterval) -> CellDensity {
+    private static func densityLayer(forAge age: TimeInterval, fullMaxAge: TimeInterval, denseMaxAge: TimeInterval) -> OverlayLayer {
         if age <= fullMaxAge { return .full }
         if age <= denseMaxAge { return .dense }
         return .partial
     }
 
     /// For amounts such as the exploration score or the visit count: more is denser.
-    private static func density(forAmount amount: Double, denseMinimum: Double, fullMinimum: Double) -> CellDensity {
+    private static func densityLayer(forAmount amount: Double, denseMinimum: Double, fullMinimum: Double) -> OverlayLayer {
         if amount >= fullMinimum { return .full }
         if amount >= denseMinimum { return .dense }
         return .partial

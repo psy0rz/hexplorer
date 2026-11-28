@@ -24,6 +24,14 @@ struct VisitedCell: Codable, FetchableRecord, PersistableRecord {
     }
 }
 
+/// One location to record as a visit: from the GPS while tracking, or from a Google Timeline export.
+/// `visitedAt` is the time of the location, not the time of the write.
+nonisolated struct LocationVisit: Sendable {
+    let latitude: Double
+    let longitude: Double
+    let visitedAt: Date
+}
+
 /// The reason that a file cannot be imported as a Hexplorer database.
 enum DatabaseImportError: LocalizedError {
     case missingTable(String)
@@ -45,7 +53,8 @@ enum DatabaseImportError: LocalizedError {
 final class CellStore {
     static let shared = CellStore()
 
-    nonisolated private static let leafResolution = H3Cell.Resolution(rawValue: Int32(maxResolution))!
+    /// The resolution of the leaf cells: each visit records the leaf cell of the location and its parents.
+    nonisolated static let leafResolution = H3Cell.Resolution(rawValue: Int32(maxResolution))!
     nonisolated static let maxResolution = 13
 
     /// The SQL expression that gives the resolution of a cell: bits 52–55 of its H3 index.
@@ -142,24 +151,23 @@ final class CellStore {
 
 
     /// Records the visits and returns the res-13 leaf cells that were not visited before.
-    /// `visitedAt` is the time of the GPS fix, not the time of the write.
     /// Nonisolated, so a large import can run off the main thread.
     @discardableResult
-    nonisolated func recordVisits(locations: [(latitude: Double, longitude: Double, visitedAt: Date)]) throws -> [UInt64] {
+    nonisolated func recordVisits(_ visits: [LocationVisit]) throws -> [UInt64] {
         let recordStartTime = ContinuousClock.now
         var newLeafCellIDs: [UInt64] = []
         var insertedRowCount = 0
         var updatedRowCount = 0
         var unchangedLocationCount = 0
         try db.write { [leafResolution = Self.leafResolution] db in
-            for location in locations {
+            for visit in visits {
                 let latLng = H3LatLng(
-                    latitudeDegs: location.latitude,
-                    longitudeDegs: location.longitude
+                    latitudeDegs: visit.latitude,
+                    longitudeDegs: visit.longitude
                 )
                 // Whole seconds, the same as the stored times. Otherwise a fix in the same second as
                 // the stored last visit is "after" it, and writes the full parent chain for nothing.
-                let visitedAt = Date(timeIntervalSince1970: TimeInterval(Self.unixSeconds(of: location.visitedAt)))
+                let visitedAt = Date(timeIntervalSince1970: TimeInterval(Self.unixSeconds(of: visit.visitedAt)))
                 let rowChanges = try Self.recordVisit(in: db, latLng: latLng, visitedAt: visitedAt, leafResolution: leafResolution)
                 insertedRowCount += rowChanges.insertedRowCount
                 updatedRowCount += rowChanges.updatedRowCount
@@ -173,7 +181,7 @@ final class CellStore {
                 }
             }
         }
-        print("recordVisits: locations=\(locations.count), inserted=\(insertedRowCount), updated=\(updatedRowCount), unchangedLocations=\(unchangedLocationCount), took \(recordStartTime.duration(to: .now))")
+        print("recordVisits: locations=\(visits.count), inserted=\(insertedRowCount), updated=\(updatedRowCount), unchangedLocations=\(unchangedLocationCount), took \(recordStartTime.duration(to: .now))")
         return newLeafCellIDs
     }
 

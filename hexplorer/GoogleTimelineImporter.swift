@@ -1,12 +1,5 @@
 import Foundation
 
-/// A location from a Google Timeline export, with the time that Google gives for it.
-nonisolated struct TimelineLocation: Sendable {
-    let latitude: Double
-    let longitude: Double
-    let visitedAt: Date
-}
-
 /// Imports the location history that Google Maps exports from the phone:
 /// - `Timeline.json` from Android (an object with `semanticSegments` and `rawSignals`)
 /// - `location-history.json` from iOS (an array of segments)
@@ -41,11 +34,9 @@ final class GoogleTimelineImporter {
         var batchStartIndex = 0
         while batchStartIndex < locations.count {
             let batchEndIndex = min(batchStartIndex + Self.locationsPerWriteBatch, locations.count)
-            let visitBatch = locations[batchStartIndex..<batchEndIndex].map {
-                (latitude: $0.latitude, longitude: $0.longitude, visitedAt: $0.visitedAt)
-            }
+            let visitBatch = Array(locations[batchStartIndex..<batchEndIndex])
             let batchNewLeafCellIDs = try await Task.detached(priority: .userInitiated) {
-                try cellStore.recordVisits(locations: visitBatch)
+                try cellStore.recordVisits(visitBatch)
             }.value
             newLeafCellCount += batchNewLeafCellIDs.count
             recordedLocationCount = batchEndIndex
@@ -73,11 +64,11 @@ nonisolated enum GoogleTimelineParser {
     static let maximumRawSignalAccuracyMeters = 50.0
 
     /// Returns all locations in the file, oldest first.
-    static func readLocations(from fileURL: URL) throws -> [TimelineLocation] {
+    static func readLocations(from fileURL: URL) throws -> [LocationVisit] {
         let fileData = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let decoder = JSONDecoder()
         let dateParser = GoogleDateParser()
-        var locations: [TimelineLocation]
+        var locations: [LocationVisit]
 
         // Android gives an object, iOS gives an array.
         switch firstNonWhitespaceByte(in: fileData) {
@@ -98,14 +89,14 @@ nonisolated enum GoogleTimelineParser {
 
     // MARK: - Android Timeline.json
 
-    private static func androidLocations(in androidTimeline: AndroidTimelineFile, dateParser: GoogleDateParser) -> [TimelineLocation] {
-        var locations: [TimelineLocation] = []
+    private static func androidLocations(in androidTimeline: AndroidTimelineFile, dateParser: GoogleDateParser) -> [LocationVisit] {
+        var locations: [LocationVisit] = []
 
         func appendLocation(coordinateText: String?, timeText: String?) {
             guard let coordinateText, let timeText,
                   let coordinate = coordinate(fromGoogleText: coordinateText),
                   let visitedAt = dateParser.date(from: timeText) else { return }
-            locations.append(TimelineLocation(latitude: coordinate.latitude, longitude: coordinate.longitude, visitedAt: visitedAt))
+            locations.append(LocationVisit(latitude: coordinate.latitude, longitude: coordinate.longitude, visitedAt: visitedAt))
         }
 
         for segment in androidTimeline.semanticSegments ?? [] {
@@ -133,13 +124,13 @@ nonisolated enum GoogleTimelineParser {
 
     // MARK: - iOS location-history.json
 
-    private static func iPhoneLocations(in iPhoneSegments: [IPhoneTimelineSegment], dateParser: GoogleDateParser) -> [TimelineLocation] {
-        var locations: [TimelineLocation] = []
+    private static func iPhoneLocations(in iPhoneSegments: [IPhoneTimelineSegment], dateParser: GoogleDateParser) -> [LocationVisit] {
+        var locations: [LocationVisit] = []
 
         func appendLocation(coordinateText: String?, visitedAt: Date?) {
             guard let coordinateText, let visitedAt,
                   let coordinate = coordinate(fromGoogleText: coordinateText) else { return }
-            locations.append(TimelineLocation(latitude: coordinate.latitude, longitude: coordinate.longitude, visitedAt: visitedAt))
+            locations.append(LocationVisit(latitude: coordinate.latitude, longitude: coordinate.longitude, visitedAt: visitedAt))
         }
 
         for segment in iPhoneSegments {

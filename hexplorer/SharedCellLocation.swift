@@ -12,10 +12,15 @@ struct SharedCellLocation {
     let latitude: Double
     let longitude: Double
 
+    /// "latitude,longitude" with 6 decimals (about 10 cm), the form that the map URLs use.
+    private var latitudeCommaLongitudeText: String {
+        String(format: "%.6f,%.6f", latitude, longitude)
+    }
+
     var appleMapsURL: URL {
         var components = URLComponents(string: "https://maps.apple.com/")!
         components.queryItems = [
-            URLQueryItem(name: "ll", value: String(format: "%.6f,%.6f", latitude, longitude)),
+            URLQueryItem(name: "ll", value: latitudeCommaLongitudeText),
             URLQueryItem(name: "q", value: name)
         ]
         return components.url!
@@ -26,7 +31,7 @@ struct SharedCellLocation {
         var components = URLComponents(string: "https://www.google.com/maps/search/")!
         components.queryItems = [
             URLQueryItem(name: "api", value: "1"),
-            URLQueryItem(name: "query", value: String(format: "%.6f,%.6f", latitude, longitude))
+            URLQueryItem(name: "query", value: latitudeCommaLongitudeText)
         ]
         return components.url!
     }
@@ -37,7 +42,7 @@ struct SharedCellLocation {
         components.queryItems = [
             URLQueryItem(name: "api", value: "1"),
             URLQueryItem(name: "map_action", value: "pano"),
-            URLQueryItem(name: "viewpoint", value: String(format: "%.6f,%.6f", latitude, longitude))
+            URLQueryItem(name: "viewpoint", value: latitudeCommaLongitudeText)
         ]
         return components.url!
     }

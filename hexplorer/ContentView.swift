@@ -177,9 +177,7 @@ struct ContentView: View {
                 if selectedCell.selectedCellIndex != nil, activePanel == nil {
                     CellInfoPanel(
                         state: selectedCell,
-                        onDelete: {
-                            if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
-                        },
+                        onDelete: reloadHexagonOverlays,
                         onAddFlag: {
                             guard let tappedCoordinate = selectedCell.tappedCoordinate else { return }
                             activePanel = .flagEditor(MapFlag(coordinate: tappedCoordinate), isNewFlag: true)
@@ -190,18 +188,14 @@ struct ContentView: View {
                         flag: editedFlag,
                         isNewFlag: isNewFlag,
                         onSave: {
-                            if isNewFlag {
-                                mapView?.syncFlagAnnotations()
-                            } else {
-                                mapView?.refreshFlagAnnotation(id: editedFlag.id)
-                            }
+                            mapView?.syncFlagAnnotations()
                             activePanel = nil
                         },
                         onCancel: {
                             activePanel = nil
                         },
                         onDelete: {
-                            if let mapView { mapView.syncFlagAnnotations() }
+                            mapView?.syncFlagAnnotations()
                             activePanel = nil
                         }
                     )
@@ -274,9 +268,10 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
-        .onChange(of: selectedCell.selectedCellIndex) { _, newVal in
-            // Dismiss flag editor if the user taps a cell (not a flag callout).
-            if newVal != nil { activePanel = nil }
+        .onChange(of: selectedCell.selectedCellIndex) { _, newSelectedCellIndex in
+            // A tap on a cell closes the open panel, so the cell panel shows.
+            if newSelectedCellIndex != nil { activePanel = nil }
+            updateRepeatedFlashing(restartsForNewSelection: true)
         }
         // Each tap changes isTracking and so restarts this task: the message stays 2 s after the last tap.
         // A restart cancels the old sleep; the guard then stops the old task before it hides the message.
@@ -289,7 +284,7 @@ struct ContentView: View {
             selectedCell.reloadSelectedCellInfo()
             // When the app is not active, nobody sees the map. The reload on activation shows the new cells.
             guard scenePhase == .active else { return }
-            if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
+            reloadHexagonOverlays()
             // New visits can change the trail.
             updateRepeatedFlashing()
         }
@@ -300,17 +295,16 @@ struct ContentView: View {
             // blue dot in the background. When tracking is on, LocationTracker keeps its own updates.
             mapView?.showsUserLocation = newScenePhase != .background
             // Setting isAppActive flushes the buffer, so the reload includes all visits.
-            if isAppActive, let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
+            if isAppActive { reloadHexagonOverlays() }
             updateRepeatedFlashing()
         }
-        .onChange(of: mapView)                             { updateRepeatedFlashing() }
-        .onChange(of: selectedCell.selectedCellIndex)      { updateRepeatedFlashing(restartsForNewSelection: true) }
-        .onChange(of: selectedCell.currentZoomResolution)  { updateRepeatedFlashing() }
-        .onChange(of: mapLayerSettings.mapStyle)             { applyMapLayerSettings() }
+        .onChange(of: mapView)                                { updateRepeatedFlashing() }
+        .onChange(of: selectedCell.currentZoomResolution)     { updateRepeatedFlashing() }
+        .onChange(of: mapLayerSettings.mapStyle)              { applyMapLayerSettings() }
         .onChange(of: mapLayerSettings.showsSatelliteLabels)  { applyMapLayerSettings() }
         .onChange(of: mapLayerSettings.showsPointsOfInterest) { applyMapLayerSettings() }
-        .onChange(of: filterState.mode)                  { if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) } }
-        .onChange(of: filterState.thresholdStopIndices)   { if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) } }
+        .onChange(of: filterState.mode)                       { reloadHexagonOverlays() }
+        .onChange(of: filterState.thresholdStopIndices)       { reloadHexagonOverlays() }
         .fileExporter(
             isPresented: $showExportPicker,
             document: exportDocument,
@@ -456,12 +450,7 @@ struct ContentView: View {
                     title: "Database Import",
                     text: "The import failed: \(error.localizedDescription)")
             }
-            selectedCell.clear()
-            if let mapView {
-                VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
-                mapView.syncFlagAnnotations()
-            }
-            updateRepeatedFlashing()
+            showReplacedCellsAndFlags()
         }
     }
 
@@ -471,13 +460,23 @@ struct ContentView: View {
         } catch {
             print("Failed to clear database: \(error)")
         }
-        selectedCell.clear()
         FlagStore.shared.load()
-        if let mapView {
-            VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
-            mapView.syncFlagAnnotations()
-        }
+        showReplacedCellsAndFlags()
+    }
+
+    /// Updates the map after an import or a clear replaced all cells and flags.
+    /// `FlagStore` must already have the new flags.
+    private func showReplacedCellsAndFlags() {
+        // The selected cell can be gone, or have other visit data.
+        selectedCell.clear()
+        reloadHexagonOverlays()
+        mapView?.syncFlagAnnotations()
         updateRepeatedFlashing()
+    }
+
+    /// Loads the visited cells of the viewport again, after a change of the data or of the filter.
+    private func reloadHexagonOverlays() {
+        if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
     }
 
     private func importGoogleTimeline(result: Result<[URL], Error>) {
@@ -497,7 +496,7 @@ struct ContentView: View {
                     text: "The import failed: \(error.localizedDescription)")
             }
             selectedCell.reloadSelectedCellInfo()
-            if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
+            reloadHexagonOverlays()
             updateRepeatedFlashing()
         }
     }

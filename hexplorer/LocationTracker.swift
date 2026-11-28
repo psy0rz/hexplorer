@@ -24,7 +24,7 @@ final class LocationTracker {
 
     private var locationBuffer: [CLLocation] = []
     private var flushTimer: Timer?
-    private var lastCellID: UInt64 = 0
+    private var lastLeafCellID: UInt64 = 0
 
     private(set) var isTracking = false
     private(set) var flushCount = 0
@@ -86,10 +86,11 @@ final class LocationTracker {
                         latitudeDegs: location.coordinate.latitude,
                         longitudeDegs: location.coordinate.longitude
                     )
-                    if let cell = try? latLng.cell(at: .res13), cell.id == lastCellID {
-                        continue
-                    }
-                    lastCellID = (try? latLng.cell(at: .res13))?.id ?? lastCellID
+                    // A fix in the same leaf cell as the last fix adds nothing. A fix without a cell
+                    // cannot be recorded, so it is skipped too.
+                    guard let leafCell = try? latLng.cell(at: CellStore.leafResolution),
+                          leafCell.id != lastLeafCellID else { continue }
+                    lastLeafCellID = leafCell.id
 
                     locationBuffer.append(location)
                 }
@@ -120,7 +121,7 @@ final class LocationTracker {
         backgroundSession?.invalidate()
         backgroundSession = nil
 
-        lastCellID = 0
+        lastLeafCellID = 0
         TrackingLiveActivityController.shared.end(newCellCount: sessionNewCellCount)
     }
 
@@ -143,10 +144,10 @@ final class LocationTracker {
         locationBuffer.removeAll()
 
         let visits = locationsToWrite.map {
-            (latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude, visitedAt: $0.timestamp)
+            LocationVisit(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude, visitedAt: $0.timestamp)
         }
         do {
-            let newLeafCellIDs = try CellStore.shared.recordVisits(locations: visits)
+            let newLeafCellIDs = try CellStore.shared.recordVisits(visits)
             sessionNewCellCount += newLeafCellIDs.count
             // Update the Live Activity only when the count changed, to keep the updates few.
             if !newLeafCellIDs.isEmpty {
