@@ -177,7 +177,12 @@ struct ContentView: View {
                 if selectedCell.selectedCellIndex != nil, activePanel == nil {
                     CellInfoPanel(
                         selectedCellState: selectedCell,
-                        onDelete: reloadHexagonOverlays,
+                        onDelete: {
+                            reloadHexagonOverlays()
+                            // The selected cell stays the same, so the change of the selection does not
+                            // update the flash pattern: the deleted cells would keep flashing.
+                            updateRepeatedFlashing()
+                        },
                         onAddFlag: {
                             guard let tappedCoordinate = selectedCell.tappedCoordinate else { return }
                             activePanel = .flagEditor(MapFlag(coordinate: tappedCoordinate), isNewFlag: true)
@@ -478,6 +483,8 @@ struct ContentView: View {
     private func showReplacedCellsAndFlags() {
         // The selected cell can be gone, or have other visit data.
         selectedCell.clear()
+        // The edited flag can be gone: a save would then fail.
+        if case .flagEditor = activePanel { activePanel = nil }
         reloadHexagonOverlays()
         mapView?.syncFlagAnnotations()
         updateRepeatedFlashing()

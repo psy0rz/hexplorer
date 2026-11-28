@@ -2,7 +2,7 @@ import Foundation
 import MapKit
 import SwiftyH3
 
-/// Holds the currently selected (tapped) hexagon cell and its screen polygon.
+/// Holds the currently selected (tapped) hexagon cell and its geographic boundary.
 @Observable
 final class SelectedCellState {
     static let shared = SelectedCellState()

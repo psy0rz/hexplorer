@@ -116,33 +116,24 @@ final class FlagStore {
         reloadFromDatabase()
     }
 
-    func addFlag(_ flag: MapFlag) {
-        do {
-            try databasePool.write { db in try flag.insert(db) }
-            flags.append(flag)
-        } catch {
-            print("FlagStore addFlag error: \(error)")
+    // The write methods change `flags` only after the database write succeeds,
+    // so `flags` always has the same flags as the database.
+
+    func addFlag(_ flag: MapFlag) throws {
+        try databasePool.write { db in try flag.insert(db) }
+        flags.append(flag)
+    }
+
+    func updateFlag(_ editedFlag: MapFlag) throws {
+        try databasePool.write { db in try editedFlag.update(db) }
+        if let editedFlagIndex = flags.firstIndex(where: { $0.id == editedFlag.id }) {
+            flags[editedFlagIndex] = editedFlag
         }
     }
 
-    func updateFlag(_ editedFlag: MapFlag) {
-        do {
-            try databasePool.write { db in try editedFlag.update(db) }
-            if let editedFlagIndex = flags.firstIndex(where: { $0.id == editedFlag.id }) {
-                flags[editedFlagIndex] = editedFlag
-            }
-        } catch {
-            print("FlagStore updateFlag error: \(error)")
-        }
-    }
-
-    func removeFlag(id: UUID) {
-        do {
-            _ = try databasePool.write { db in try MapFlag.deleteOne(db, key: id) }
-            flags.removeAll { $0.id == id }
-        } catch {
-            print("FlagStore removeFlag error: \(error)")
-        }
+    func removeFlag(id: UUID) throws {
+        _ = try databasePool.write { db in try MapFlag.deleteOne(db, key: id) }
+        flags.removeAll { $0.id == id }
     }
 
     /// Reads all flags from the database again, for example after an import or a clear.

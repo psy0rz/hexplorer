@@ -14,6 +14,9 @@ struct FlagEditorPanel: View {
     @State private var color: FlagColor
     @State private var priority: FlagPriority
     @State private var showDeleteConfirmation = false
+    /// The text of the alert after a failed save or delete, or nil when no alert shows.
+    /// The panel stays open after a failure, so the edits are not lost.
+    @State private var saveFailureText: String?
 
     init(flag: MapFlag,
          isNewFlag: Bool,
@@ -44,6 +47,17 @@ struct FlagEditorPanel: View {
         .padding(.bottom, 16)
         .contentShape(Rectangle())
         .onTapGesture {}   // prevent tap-through dismissing the underlying cell selection
+        .alert(
+            "Flag Not Saved",
+            isPresented: Binding(
+                get: { saveFailureText != nil },
+                set: { isPresented in if !isPresented { saveFailureText = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(saveFailureText ?? "")
+        }
     }
 
     @ViewBuilder
@@ -123,8 +137,13 @@ struct FlagEditorPanel: View {
                     titleVisibility: .visible
                 ) {
                     Button("Delete", role: .destructive) {
-                        FlagStore.shared.removeFlag(id: flag.id)
-                        onDelete?()
+                        do {
+                            try FlagStore.shared.removeFlag(id: flag.id)
+                            onDelete?()
+                        } catch {
+                            print("Failed to delete a flag: \(error)")
+                            saveFailureText = "The flag was not deleted: \(error.localizedDescription)"
+                        }
                     }
                 }
             }
@@ -148,11 +167,16 @@ struct FlagEditorPanel: View {
         editedFlag.label    = label
         editedFlag.color    = color
         editedFlag.priority = priority
-        if isNewFlag {
-            FlagStore.shared.addFlag(editedFlag)
-        } else {
-            FlagStore.shared.updateFlag(editedFlag)
+        do {
+            if isNewFlag {
+                try FlagStore.shared.addFlag(editedFlag)
+            } else {
+                try FlagStore.shared.updateFlag(editedFlag)
+            }
+            onSave?()
+        } catch {
+            print("Failed to save a flag: \(error)")
+            saveFailureText = "The flag was not saved: \(error.localizedDescription)"
         }
-        onSave?()
     }
 }

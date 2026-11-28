@@ -42,7 +42,7 @@ struct CellInfoPanel: View {
         guard let visitedCell else { return "Not yet visited" }
         let isLeaf = resolution >= CellStore.maxResolution
         let visitedLeafCount = isLeaf ? 1 : visitedCell.visitedLeaves
-        return "\(visitedLeafCount) \(visitedLeafCount == 1 ? "cell" : "cells") ·\(Int(leafFraction * 100))% · score \(String(format: "%.2f", explorationScore))"
+        return "\(visitedLeafCount) \(visitedLeafCount == 1 ? "cell" : "cells") · \(Int(leafFraction * 100))% · score \(String(format: "%.2f", explorationScore))"
     }
 
     private var cellIDHex: String {
