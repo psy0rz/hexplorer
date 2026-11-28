@@ -11,12 +11,7 @@ struct MapLayersPanel: View {
                 Label("Map", systemImage: "square.2.layers.3d")
                     .font(.headline)
                 Spacer()
-                Button { onClose?() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .font(.title3)
-                }
-                .buttonStyle(.plain)
+                PanelCloseButton { onClose?() }
             }
             Divider()
             Picker("Map Style", selection: $settings.mapStyle) {
@@ -30,9 +25,6 @@ struct MapLayersPanel: View {
             Toggle("Points of Interest", isOn: $settings.showsPointsOfInterest)
                 .disabled(!settings.canShowPointsOfInterest)
         }
-        .padding(16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
+        .bottomPanelStyle()
     }
 }

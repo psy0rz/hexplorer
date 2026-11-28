@@ -16,12 +16,7 @@ struct FilterOptionsPanel: View {
                     .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
                     .accessibilityLabel("Reset \(filter.mode.rawValue) to defaults")
-                Button { onClose?() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .font(.title3)
-                }
-                .buttonStyle(.plain)
+                PanelCloseButton { onClose?() }
             }
             Divider()
             Picker("Mode", selection: $filter.mode) {
@@ -37,10 +32,7 @@ struct FilterOptionsPanel: View {
             Divider()
             modeControls
         }
-        .padding(16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
+        .bottomPanelStyle()
     }
 
     /// The slider of the active mode. The two thumbs are the borders between partial, dense and full.

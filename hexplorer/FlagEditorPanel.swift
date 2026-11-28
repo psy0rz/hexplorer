@@ -41,10 +41,7 @@ struct FlagEditorPanel: View {
             Divider()
             footerRow
         }
-        .padding(16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
+        .bottomPanelStyle()
         .contentShape(Rectangle())
         .onTapGesture {}   // prevent tap-through dismissing the underlying cell selection
         .alert(
@@ -76,12 +73,7 @@ struct FlagEditorPanel: View {
             }
             .font(.headline)
             Spacer()
-            Button { onCancel?() } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.primary)
-                    .font(.title3)
-            }
-            .buttonStyle(.plain)
+            PanelCloseButton { onCancel?() }
         }
     }
 

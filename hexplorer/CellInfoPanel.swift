@@ -81,10 +81,7 @@ struct CellInfoPanel: View {
             Divider()
             footerRow
         }
-        .padding(16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
+        .bottomPanelStyle()
         .contentShape(Rectangle())
         // A tap on the panel does nothing, the same as on the other panels: a tap that misses
         // a button must not close the panel. The close button closes it.
@@ -113,12 +110,7 @@ struct CellInfoPanel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Spacer()
-            Button { selectedCellState.clear() } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-                    .font(.title3)
-            }
-            .buttonStyle(.plain)
+            PanelCloseButton { selectedCellState.clear() }
         }
     }
 
