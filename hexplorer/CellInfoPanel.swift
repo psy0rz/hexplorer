@@ -12,12 +12,11 @@ struct CellInfoPanel: View {
 
     /// The stored visit data of the selected cell, or nil when the cell is not visited.
     private var visitedCell: VisitedCell? { selectedCellState.selectedVisitedCell }
-    private var resolution: Int { selectedCellState.selectedCellResolution }
+    private var resolution: H3Cell.Resolution { selectedCellState.selectedCellResolution }
 
     /// The average edge length of a cell at the selected resolution, from H3.
     private var edgeLength: String {
-        guard let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return "—" }
-        let edgeLengthMeters = cellResolution.averageHexagonEdgeLength.value
+        let edgeLengthMeters = resolution.averageHexagonEdgeLength.value
         if edgeLengthMeters >= 1000 { return String(format: "~%.1f km", edgeLengthMeters / 1000) }
         return String(format: "~%.0f m", edgeLengthMeters)
     }
@@ -25,7 +24,7 @@ struct CellInfoPanel: View {
     /// The part of the leaf cells in the selected cell that is visited, from 0 to 1.
     private var leafFraction: Double {
         guard let visitedCell else { return 0 }
-        let resolutionStepsToLeaves = CellStore.maxResolution - resolution
+        let resolutionStepsToLeaves = resolution.stepsToLeafResolution
         if resolutionStepsToLeaves <= 0 { return 1.0 }
         guard visitedCell.visitedLeaves > 0 else { return 0 }
         let leafCount = pow(7.0, Double(resolutionStepsToLeaves))
@@ -34,13 +33,13 @@ struct CellInfoPanel: View {
 
     /// The score that the coverage filter uses (see `VisitedHexagonOverlays.explorationScore`).
     private var explorationScore: Double {
-        guard let visitedCell, let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return 0 }
-        return VisitedHexagonOverlays.explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: cellResolution)
+        guard let visitedCell else { return 0 }
+        return VisitedHexagonOverlays.explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: resolution)
     }
 
     private var coverageText: String {
         guard let visitedCell else { return "Not yet visited" }
-        let isLeaf = resolution >= CellStore.maxResolution
+        let isLeaf = resolution == CellStore.leafResolution
         let visitedLeafCount = isLeaf ? 1 : visitedCell.visitedLeaves
         return "\(visitedLeafCount) \(visitedLeafCount == 1 ? "cell" : "cells") · \(Int(leafFraction * 100))% · score \(String(format: "%.2f", explorationScore))"
     }
@@ -61,14 +60,14 @@ struct CellInfoPanel: View {
         )
     }
 
-    private var resolutionBinding: Binding<Int> {
+    /// The resolution as a number, for the stepper: `H3Cell.Resolution` is not `Strideable`.
+    private var resolutionNumberBinding: Binding<Int32> {
         Binding(
-            get: { resolution },
-            set: { steppedResolution in
-                let clampedResolution = min(max(steppedResolution, 0), CellStore.maxResolution)
-                if clampedResolution != selectedCellState.selectedCellResolution {
-                    selectedCellState.reselect(at: clampedResolution)
-                }
+            get: { resolution.rawValue },
+            set: { steppedResolutionNumber in
+                guard let steppedResolution = H3Cell.Resolution(rawValue: steppedResolutionNumber),
+                      steppedResolution != resolution else { return }
+                selectedCellState.reselect(at: steppedResolution)
             }
         )
     }
@@ -116,8 +115,8 @@ struct CellInfoPanel: View {
 
     @ViewBuilder
     private var infoRows: some View {
-        Stepper(value: resolutionBinding, in: 0...CellStore.maxResolution) {
-            LabeledContent("Level", value: "\(resolution)")
+        Stepper(value: resolutionNumberBinding, in: 0...CellStore.leafResolution.rawValue) {
+            LabeledContent("Level", value: "\(resolution.rawValue)")
         }
         LabeledContent("Size", value: edgeLength)
         LabeledContent("Discovered", value: visitedCell.map { $0.firstVisitedAt.formatted(.relative(presentation: .named)) } ?? "—")

@@ -5,25 +5,26 @@ import SwiftyH3
 /// Target hexagon edge length in screen points.
 private let targetEdgePixels: Double = 15
 
-/// Precomputed average edge lengths in meters for each H3 resolution (0–15).
-private let h3EdgeLengthMeters: [Double] = (0...15).map { resolutionNumber in
-    H3Cell.Resolution(rawValue: Int32(resolutionNumber))!.averageHexagonEdgeLength.value
-}
+/// The resolutions that the map can show, from res 0 to the leaf resolution, with their
+/// precomputed average edge length in meters.
+private let mapResolutionEdgeLengths: [(resolution: H3Cell.Resolution, averageEdgeLengthMeters: Double)] =
+    (0...CellStore.leafResolution.rawValue).compactMap { resolutionNumber in
+        H3Cell.Resolution(rawValue: resolutionNumber).map { ($0, $0.averageHexagonEdgeLength.value) }
+    }
 
 extension MKMapView {
     /// The H3 resolution whose average edge length on the screen is closest to `targetEdgePixels`,
-    /// at the current zoom and at the latitude of the map center. Up to `CellStore.maxResolution`.
+    /// at the current zoom and at the latitude of the map center. Up to `CellStore.leafResolution`.
     /// `nil` before the map view has a size.
     var h3ZoomResolution: H3Cell.Resolution? {
         guard bounds.width > 0, visibleMapRect.width > 0 else { return nil }
         let zoomScale = Double(bounds.width) / visibleMapRect.width
         let pixelsPerMeter = MKMapPointsPerMeterAtLatitude(centerCoordinate.latitude) * zoomScale
 
-        let nearestResolution = (0...CellStore.maxResolution).min { firstResolution, secondResolution in
-            abs(h3EdgeLengthMeters[firstResolution] * pixelsPerMeter - targetEdgePixels)
-                < abs(h3EdgeLengthMeters[secondResolution] * pixelsPerMeter - targetEdgePixels)
-        }
-        return nearestResolution.flatMap { H3Cell.Resolution(rawValue: Int32($0)) }
+        return mapResolutionEdgeLengths.min { firstResolution, secondResolution in
+            abs(firstResolution.averageEdgeLengthMeters * pixelsPerMeter - targetEdgePixels)
+                < abs(secondResolution.averageEdgeLengthMeters * pixelsPerMeter - targetEdgePixels)
+        }?.resolution
     }
 }
 
@@ -245,7 +246,7 @@ final class VisitedHexagonOverlays {
     /// about 0.75, and a fully visited cell 1. A single visited point scores 0, and a visited
     /// leaf cell scores 1.
     static func explorationScore(visitedLeaves: Int, resolution: H3Cell.Resolution) -> Double {
-        let resolutionStepsToLeaves = CellStore.maxResolution - Int(resolution.rawValue)
+        let resolutionStepsToLeaves = resolution.stepsToLeafResolution
         guard resolutionStepsToLeaves > 0 else { return 1 }
         guard visitedLeaves > 1 else { return 0 }
         let logLeafCount = Double(resolutionStepsToLeaves) * log(7.0)

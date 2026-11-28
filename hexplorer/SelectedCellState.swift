@@ -15,10 +15,10 @@ final class SelectedCellState {
 
     /// The H3 resolution of the selected cell. Each new tap sets it to the resolution of the zoom;
     /// the stepper in the cell panel changes it.
-    var selectedCellResolution = 12
+    var selectedCellResolution: H3Cell.Resolution = .res12
 
     /// The resolution derived from the current map zoom scale. Updated as the map scrolls/zooms.
-    var currentZoomResolution: Int = 12
+    var currentZoomResolution: H3Cell.Resolution = .res12
 
     /// Increments at each change of the visible map region. The highlight reads it,
     /// so it draws the selected cell again at its new screen position.
@@ -47,7 +47,7 @@ final class SelectedCellState {
     }
 
     /// Selects the cell at the tapped coordinate at another resolution.
-    func reselect(at resolution: Int) {
+    func reselect(at resolution: H3Cell.Resolution) {
         guard let tappedCoordinate,
               let cell = Self.cell(at: tappedCoordinate, resolution: resolution) else { return }
         selectedCellResolution = resolution
@@ -75,11 +75,10 @@ final class SelectedCellState {
         selectedCellBoundary = (try? cell.boundary.map { $0.coordinates }) ?? []
     }
 
-    /// The H3 cell that contains the coordinate at the resolution, or nil for an invalid resolution.
-    private static func cell(at coordinate: CLLocationCoordinate2D, resolution: Int) -> H3Cell? {
-        guard let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return nil }
+    /// The H3 cell that contains the coordinate at the resolution, or nil for an invalid coordinate.
+    private static func cell(at coordinate: CLLocationCoordinate2D, resolution: H3Cell.Resolution) -> H3Cell? {
         let latLng = H3LatLng(latitudeDegs: coordinate.latitude, longitudeDegs: coordinate.longitude)
-        return try? latLng.cell(at: cellResolution)
+        return try? latLng.cell(at: resolution)
     }
 }
 

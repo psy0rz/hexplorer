@@ -24,6 +24,14 @@ struct VisitedCell: Codable, FetchableRecord, PersistableRecord {
     }
 }
 
+extension H3Cell.Resolution {
+    /// The number of resolution steps from this resolution down to the leaf resolution:
+    /// 0 for a leaf cell. A cell has 7^steps leaf cells.
+    var stepsToLeafResolution: Int {
+        Int(CellStore.leafResolution.rawValue - rawValue)
+    }
+}
+
 /// One location to record as a visit: from the GPS while tracking, or from a Google Timeline export.
 /// `visitedAt` is the time of the location, not the time of the write.
 nonisolated struct LocationVisit: Sendable {
@@ -54,8 +62,8 @@ final class CellStore {
     static let shared = CellStore()
 
     /// The resolution of the leaf cells: each visit records the leaf cell of the location and its parents.
-    nonisolated static let leafResolution = H3Cell.Resolution(rawValue: Int32(maxResolution))!
-    nonisolated static let maxResolution = 13
+    /// It is also the finest resolution that the map and the cell panel show.
+    nonisolated static let leafResolution: H3Cell.Resolution = .res13
 
     /// The SQL expression that gives the resolution of a cell: bits 52–55 of its H3 index.
     /// The index `visitedCell_resolution_lastVisitedAt` uses this expression, and SQLite uses
@@ -309,7 +317,7 @@ final class CellStore {
         print("import db done")
         return try databasePool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM visitedCell WHERE \(Self.resolutionSQL) = ?",
-                             arguments: [Self.maxResolution]) ?? 0
+                             arguments: [Self.leafResolution.rawValue]) ?? 0
         }
     }
 
@@ -382,7 +390,7 @@ final class CellStore {
     }
 
     /// Returns the `count` cells at the resolution that were last visited most recently. The list is in time order, oldest first.
-    func cellsVisitedLast(atResolution resolution: Int, count: Int) -> [VisitedCell] {
+    func cellsVisitedLast(atResolution resolution: H3Cell.Resolution, count: Int) -> [VisitedCell] {
         do {
             return try databasePool.read { db in
                 let sql = """
@@ -392,7 +400,7 @@ final class CellStore {
                     LIMIT ?
                     """
                 // The query gives the most recent cell first, so reverse it into time order.
-                return try VisitedCell.fetchAll(db, sql: sql, arguments: [resolution, count]).reversed()
+                return try VisitedCell.fetchAll(db, sql: sql, arguments: [resolution.rawValue, count]).reversed()
             }
         } catch {
             print("CellStore query error: \(error)")

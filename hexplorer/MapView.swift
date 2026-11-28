@@ -94,7 +94,7 @@ extension MapView {
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
             SelectedCellState.shared.mapViewportVersion &+= 1
             if let zoomResolution = mapView.h3ZoomResolution {
-                SelectedCellState.shared.currentZoomResolution = Int(zoomResolution.rawValue)
+                SelectedCellState.shared.currentZoomResolution = zoomResolution
             }
             VisitedHexagonOverlays.shared.mapViewportDidChange(mapView)
         }
