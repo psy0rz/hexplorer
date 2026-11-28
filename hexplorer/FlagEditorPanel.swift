@@ -2,10 +2,11 @@ import SwiftUI
 import MapKit
 
 struct FlagEditorPanel: View {
-    /// Non-nil when editing an existing flag; nil when creating a new one.
-    var existingFlag: MapFlag?
-    var coordinate: CLLocationCoordinate2D?
-    var onSave: ((UUID?) -> Void)? = nil   // passes the flag id when editing, nil when adding
+    /// The flag to edit. A new flag has the coordinate of the tapped cell and the default values.
+    let flag: MapFlag
+    /// True when the flag is not stored yet: saving adds it, and there is no delete button.
+    let isNewFlag: Bool
+    var onSave: (() -> Void)? = nil
     var onCancel: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
 
@@ -14,19 +15,19 @@ struct FlagEditorPanel: View {
     @State private var priority: FlagPriority
     @State private var showDeleteConfirmation = false
 
-    init(existingFlag: MapFlag? = nil,
-         coordinate: CLLocationCoordinate2D? = nil,
-         onSave: ((UUID?) -> Void)? = nil,
+    init(flag: MapFlag,
+         isNewFlag: Bool,
+         onSave: (() -> Void)? = nil,
          onCancel: (() -> Void)? = nil,
          onDelete: (() -> Void)? = nil) {
-        self.existingFlag = existingFlag
-        self.coordinate   = coordinate
-        self.onSave       = onSave
-        self.onCancel     = onCancel
-        self.onDelete     = onDelete
-        _label    = State(initialValue: existingFlag?.label    ?? "")
-        _color    = State(initialValue: existingFlag?.color    ?? .red)
-        _priority = State(initialValue: existingFlag?.priority ?? .high)
+        self.flag      = flag
+        self.isNewFlag = isNewFlag
+        self.onSave    = onSave
+        self.onCancel  = onCancel
+        self.onDelete  = onDelete
+        _label    = State(initialValue: flag.label)
+        _color    = State(initialValue: flag.color)
+        _priority = State(initialValue: flag.priority)
     }
 
     var body: some View {
@@ -51,7 +52,7 @@ struct FlagEditorPanel: View {
             // Same icon as the map marker; "mappin" matches the marker's default glyph.
             // The icon sits in a circle of the selected colour, like the marker balloon.
             Label {
-                Text(existingFlag == nil ? "New Flag" : "Edit Flag")
+                Text(isNewFlag ? "New Flag" : "Edit Flag")
             } icon: {
                 Image(systemName: priority.symbolName ?? "mappin")
                     .font(.footnote)
@@ -109,7 +110,7 @@ struct FlagEditorPanel: View {
         HStack {
             Spacer()
 
-            if existingFlag != nil {
+            if !isNewFlag {
                 Button(role: .destructive) {
                     showDeleteConfirmation = true
                 } label: {
@@ -123,9 +124,7 @@ struct FlagEditorPanel: View {
                     titleVisibility: .visible
                 ) {
                     Button("Delete", role: .destructive) {
-                        if let id = existingFlag?.id {
-                            FlagStore.shared.removeFlag(id: id)
-                        }
+                        FlagStore.shared.removeFlag(id: flag.id)
                         onDelete?()
                     }
                 }
@@ -133,10 +132,10 @@ struct FlagEditorPanel: View {
 
 
             Button {
-                commit()
+                saveFlag()
             } label: {
-                Label(existingFlag == nil ? "Add Flag" : "Save",
-                      systemImage: existingFlag == nil ? "flag.badge.plus" : "checkmark")
+                Label(isNewFlag ? "Add Flag" : "Save",
+                      systemImage: isNewFlag ? "flag.badge.plus" : "checkmark")
                     .font(.body)
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
@@ -145,19 +144,17 @@ struct FlagEditorPanel: View {
         }
     }
 
-    private func commit() {
-        if let existing = existingFlag {
-            var updated = existing
-            updated.label    = label
-            updated.color    = color
-            updated.priority = priority
-            FlagStore.shared.updateFlag(updated)
-            onSave?(existing.id)
+    private func saveFlag() {
+        var editedFlag = flag
+        editedFlag.label    = label
+        editedFlag.color    = color
+        editedFlag.priority = priority
+        if isNewFlag {
+            FlagStore.shared.addFlag(editedFlag)
         } else {
-            guard let coord = coordinate else { return }
-            FlagStore.shared.addFlag(at: coord, label: label, color: color, priority: priority)
-            onSave?(nil)
+            FlagStore.shared.updateFlag(editedFlag)
         }
+        onSave?()
         SelectedCellState.shared.clear()
     }
 }

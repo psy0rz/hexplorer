@@ -4,7 +4,8 @@ import SwiftyH3
 import UniformTypeIdentifiers
 
 private enum ActivePanel: Equatable {
-    case flagEditor(MapFlag?)   // nil = new flag, non-nil = editing existing
+    /// A new flag gets its coordinate when the panel opens, so a later change of the selected cell does not change it.
+    case flagEditor(MapFlag, isNewFlag: Bool)
     case filterOptions
     case mapLayers
 }
@@ -48,8 +49,6 @@ struct ContentView: View {
     @State private var importResultMessage: ImportResultMessage?
     @State private var showExportPicker = false
     @State private var exportDocument: DatabaseDocument?
-    @State private var showGenerateConfirmation = false
-    @State private var showGenerateFlagsConfirmation = false
     @State private var pendingYesConfirmedAction: YesConfirmedAction?
     @State private var yesConfirmationInput = ""
     @State private var activePanel: ActivePanel? = nil
@@ -76,7 +75,7 @@ struct ContentView: View {
                     activePanel = activePanel == .mapLayers ? nil : .mapLayers
                 },
                 onFlagTap: { tappedFlag in
-                    activePanel = .flagEditor(tappedFlag)
+                    activePanel = .flagEditor(tappedFlag, isNewFlag: false)
                     // Deselect cell so only the flag panel shows.
                     selectedCell.clear()
                 }
@@ -150,12 +149,6 @@ struct ContentView: View {
                                 Label("Clear Database", systemImage: "trash")
                             }
                             .disabled(googleTimelineImporter.isImporting)
-//                            Button(action: { showGenerateConfirmation = true }) {
-//                                Label("Generate Test Visits", systemImage: "dice")
-//                            }
-//                            Button(action: { showGenerateFlagsConfirmation = true }) {
-//                                Label("Generate Test Flags", systemImage: "flag")
-//                            }
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .font(.headline)
@@ -166,20 +159,6 @@ struct ContentView: View {
                                 .glassEffect(.regular.interactive(), in: .circle)
                         }
                     }
-                }
-                .confirmationDialog(
-                    "Generate 10,000 random test visits in the current map area?",
-                    isPresented: $showGenerateConfirmation,
-                    titleVisibility: .visible
-                ) {
-                    Button("Generate", role: .destructive, action: generateTestVisits)
-                }
-                .confirmationDialog(
-                    "Generate 100 random test flags in the current map area?",
-                    isPresented: $showGenerateFlagsConfirmation,
-                    titleVisibility: .visible
-                ) {
-                    Button("Generate", role: .destructive, action: generateTestFlags)
                 }
                 .padding(.bottom, 40)
             }
@@ -194,18 +173,19 @@ struct ContentView: View {
                             if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
                         },
                         onAddFlag: {
-                            activePanel = .flagEditor(nil)
+                            guard let tappedCoordinate = selectedCell.tappedCoordinate else { return }
+                            activePanel = .flagEditor(MapFlag(coordinate: tappedCoordinate), isNewFlag: true)
                         }
                     )
-                } else if case .flagEditor(let flag) = activePanel {
+                } else if case .flagEditor(let editedFlag, let isNewFlag) = activePanel {
                     FlagEditorPanel(
-                        existingFlag: flag,
-                        coordinate: selectedCell.tappedCoordinate,
-                        onSave: { id in
-                            if let id {
-                                if let mapView { mapView.refreshFlagAnnotation(id: id) }
+                        flag: editedFlag,
+                        isNewFlag: isNewFlag,
+                        onSave: {
+                            if isNewFlag {
+                                mapView?.syncFlagAnnotations()
                             } else {
-                                if let mapView { mapView.syncFlagAnnotations() }
+                                mapView?.refreshFlagAnnotation(id: editedFlag.id)
                             }
                             activePanel = nil
                         },
@@ -217,7 +197,7 @@ struct ContentView: View {
                             activePanel = nil
                         }
                     )
-                    .id(flag?.id)
+                    .id(editedFlag.id)
                 } else if activePanel == .filterOptions {
                     FilterOptionsPanel(filter: filterState, onClose: { activePanel = nil })
                 } else if activePanel == .mapLayers {
@@ -297,6 +277,8 @@ struct ContentView: View {
             withAnimation { trackingToastIsShown = false }
         }
         .onChange(of: tracker.flushCount) {
+            // New visits can change the data of the selected cell. Its panel shows it also after a background flush.
+            selectedCell.reloadSelectedCellInfo()
             // When the app is not active, nobody sees the map. The reload on activation shows the new cells.
             guard scenePhase == .active else { return }
             if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
@@ -496,47 +478,11 @@ struct ContentView: View {
                     title: "Google Timeline Import",
                     text: "The import failed: \(error.localizedDescription)")
             }
+            selectedCell.reloadSelectedCellInfo()
             if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
             updateRepeatedFlashing()
         }
     }
-
-    private func generateTestVisits() {
-        guard let mapView else { return }
-        let region = mapView.region
-        do {
-            try CellStore.shared.generateTestVisits(
-                centerLatitude: region.center.latitude,
-                centerLongitude: region.center.longitude,
-                latDelta: region.span.latitudeDelta,
-                lngDelta: region.span.longitudeDelta
-            )
-            VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
-        } catch {
-            print("Failed to generate test visits: \(error)")
-        }
-    }
-
-    private func generateTestFlags() {
-        guard let mapView else { return }
-        let region = mapView.region
-        let colors = FlagColor.allCases
-        let priorities = FlagPriority.allCases
-        for i in 1...1000 {
-            let lat = region.center.latitude + Double.random(in: -region.span.latitudeDelta / 2 ... region.span.latitudeDelta / 2)
-            let lng = region.center.longitude + Double.random(in: -region.span.longitudeDelta / 2 ... region.span.longitudeDelta / 2)
-            let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            FlagStore.shared.addFlag(
-                at: coordinate,
-                label: "Test \(i)",
-                color: colors.randomElement()!,
-                priority: priorities.randomElement()!
-            )
-        }
-        mapView.syncFlagAnnotations()
-    }
-
-
 }
 
 

@@ -105,17 +105,6 @@ final class CellStore {
         return newLeafCellIDs
     }
 
-    func generateTestVisits(centerLatitude: Double, centerLongitude: Double, latDelta: Double, lngDelta: Double, count: Int = 10_000) throws {
-        var locations: [(latitude: Double, longitude: Double, visitedAt: Date)] = []
-        let visitedAt = Date()
-        for _ in 0..<count {
-            let lat = centerLatitude + Double.random(in: -latDelta/2...latDelta/2)
-            let lng = centerLongitude + Double.random(in: -lngDelta/2...lngDelta/2)
-            locations.append((latitude: lat, longitude: lng, visitedAt: visitedAt))
-        }
-        try recordVisits(locations: locations)
-    }
-
     /// Deletes all visited cells and all flags.
     func deleteAllCellsAndFlags() throws {
         try db.write { db in
@@ -413,14 +402,17 @@ final class CellStore {
                 // An import can give visits that are older than the stored visits,
                 // so the visit can be before the first visit or after the last visit.
                 let isBeforeFirstVisit = visitedAt < existing.firstVisitedAt
-                // A visit counts as a new visit only when it is more than 5 minutes
-                // after the last visit or more than 5 minutes before the first visit.
-                let countVisit = visitedAt.timeIntervalSince(existing.lastVisitedAt) > 300
+                let isAfterLastVisit = visitedAt > existing.lastVisitedAt
+                // The visit times always change, but a visit counts as a new visit only when it is
+                // more than 5 minutes after the last visit or more than 5 minutes before the first visit.
+                let countsAsNewVisit = visitedAt.timeIntervalSince(existing.lastVisitedAt) > 300
                     || existing.firstVisitedAt.timeIntervalSince(visitedAt) > 300
                 // Nothing changes for this cell, so nothing changes for its parents:
                 // a parent covers the visit times of its child. Stop here to save the writes.
-                if !countVisit && !isBeforeFirstVisit && !childIsNew && !leafIsNew { return (insertedRowCount, updatedRowCount) }
-                if countVisit { existing.visitCount += 1 }
+                if !isBeforeFirstVisit && !isAfterLastVisit && !childIsNew && !leafIsNew {
+                    return (insertedRowCount, updatedRowCount)
+                }
+                if countsAsNewVisit { existing.visitCount += 1 }
                 existing.firstVisitedAt = min(existing.firstVisitedAt, visitedAt)
                 existing.lastVisitedAt = max(existing.lastVisitedAt, visitedAt)
                 if isLeaf {

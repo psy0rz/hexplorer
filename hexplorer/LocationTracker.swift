@@ -75,7 +75,9 @@ final class LocationTracker {
         updatesTask = Task {
             do {
                 for try await update in CLLocationUpdate.liveUpdates(.default) {
-                    guard isTracking else { break }
+                    // Check the cancellation and not `isTracking`: after a quick stop and start,
+                    // `isTracking` is true again for the new session, but this task is still the old one.
+                    guard !Task.isCancelled else { break }
                     // A stationary update is also recorded: it has the position where the device
                     // stopped. When it is in the same cell as the last fix, the cell check skips it.
                     guard let location = update.location else { continue }
@@ -97,14 +99,13 @@ final class LocationTracker {
 
                     locationBuffer.append(location)
                 }
-                if !locationBuffer.isEmpty {
-                    flushBuffer()
-                }
             } catch {
                 print("Location updates ended: \(error)")
             }
 
-            if isTracking {
+            // A cancelled task was stopped by `stopTracking()`, which also flushed the buffer.
+            // Otherwise the updates ended by themselves, so stop the session that this task belongs to.
+            if !Task.isCancelled {
                 stopTracking()
             }
         }

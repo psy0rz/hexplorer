@@ -126,8 +126,7 @@ final class FlagStore {
         load()
     }
 
-    func addFlag(at coordinate: CLLocationCoordinate2D, label: String = "", color: FlagColor = .red, priority: FlagPriority = .high) {
-        let flag = MapFlag(coordinate: coordinate, label: label, color: color, priority: priority)
+    func addFlag(_ flag: MapFlag) {
         do {
             try db.write { db in try flag.insert(db) }
             flags.append(flag)

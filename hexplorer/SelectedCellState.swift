@@ -65,6 +65,12 @@ final class SelectedCellState {
         applyCell(cell, info: info)
     }
 
+    /// Reads the visited-cell data of the selected cell again, for example after new visits.
+    func reloadSelectedCellInfo() {
+        guard let selectedCellIndex else { return }
+        selectedCellInfo = CellStore.shared.visitedCells(among: [selectedCellIndex])[selectedCellIndex]
+    }
+
     func clear() {
         selectedCellIndex = nil
         selectedCellInfo = nil

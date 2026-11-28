@@ -22,18 +22,23 @@ final class TrackingLiveActivityController {
 
     private var trackingActivity: Activity<TrackingActivityAttributes>?
 
+    /// The last queued operation. Each operation waits for the one before it, so start, update and end
+    /// run in the order of the calls. Without this, an end that comes before the start has
+    /// finished finds no activity, and the activity that starts after it never ends.
+    private var lastQueuedOperation: Task<Void, Never>?
+
     private init() {}
 
     /// Ends activities that are left from an earlier run, then starts a new one.
     /// A request fails when the app is not in the foreground; then there is no activity for this session.
     func start(trackingStartDate: Date) {
-        Task {
+        enqueue {
             for leftoverActivity in Activity<TrackingActivityAttributes>.activities {
                 await leftoverActivity.end(nil, dismissalPolicy: .immediate)
             }
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             do {
-                trackingActivity = try Activity.request(
+                self.trackingActivity = try Activity.request(
                     attributes: TrackingActivityAttributes(trackingStartDate: trackingStartDate),
                     content: ActivityContent(state: .init(newCellCount: 0), staleDate: nil)
                 )
@@ -44,20 +49,29 @@ final class TrackingLiveActivityController {
     }
 
     func update(newCellCount: Int) {
-        guard let trackingActivity else { return }
-        Task {
+        enqueue {
+            guard let trackingActivity = self.trackingActivity else { return }
             await trackingActivity.update(ActivityContent(state: .init(newCellCount: newCellCount), staleDate: nil))
         }
     }
 
     func end(newCellCount: Int) {
-        guard let trackingActivity else { return }
-        self.trackingActivity = nil
-        Task {
+        enqueue {
+            guard let trackingActivity = self.trackingActivity else { return }
+            self.trackingActivity = nil
             await trackingActivity.end(
                 ActivityContent(state: .init(newCellCount: newCellCount), staleDate: nil),
                 dismissalPolicy: .immediate
             )
+        }
+    }
+
+    /// Runs the operation after all operations that were queued before it.
+    private func enqueue(_ operation: @escaping @MainActor () async -> Void) {
+        let previousOperation = lastQueuedOperation
+        lastQueuedOperation = Task {
+            await previousOperation?.value
+            await operation()
         }
     }
 }
