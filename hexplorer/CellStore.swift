@@ -107,9 +107,11 @@ final class CellStore {
         try recordVisits(locations: locations)
     }
 
-    func deleteAll() throws {
-        _ = try db.write { db in
-            try VisitedCell.deleteAll(db)
+    /// Deletes all visited cells and all flags.
+    func deleteAllCellsAndFlags() throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM visitedCell")
+            try db.execute(sql: "DELETE FROM flag")
         }
     }
 

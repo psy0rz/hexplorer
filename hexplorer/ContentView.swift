@@ -31,6 +31,8 @@ struct ContentView: View {
     @State private var exportDocument: DatabaseDocument?
     @State private var showGenerateConfirmation = false
     @State private var showGenerateFlagsConfirmation = false
+    @State private var showClearDatabaseConfirmation = false
+    @State private var clearDatabaseConfirmationInput = ""
     @State private var activePanel: ActivePanel? = nil
     @State private var trackingToastIsShown = false
     @Environment(\.scenePhase) private var scenePhase
@@ -117,6 +119,13 @@ struct ContentView: View {
                                 showImportPicker = true
                             }) {
                                 Label("Import Google Timeline", systemImage: "clock.arrow.circlepath")
+                            }
+                            .disabled(googleTimelineImporter.isImporting)
+                            Button(role: .destructive, action: {
+                                clearDatabaseConfirmationInput = ""
+                                showClearDatabaseConfirmation = true
+                            }) {
+                                Label("Clear Database", systemImage: "trash")
                             }
                             .disabled(googleTimelineImporter.isImporting)
 //                            Button(action: { showGenerateConfirmation = true }) {
@@ -319,6 +328,16 @@ struct ContentView: View {
         } message: {
             Text(googleTimelineImportMessage ?? "")
         }
+        .alert("Clear Database", isPresented: $showClearDatabaseConfirmation) {
+            TextField("Type yes", text: $clearDatabaseConfirmationInput)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Clear", role: .destructive, action: clearDatabase)
+                .disabled(clearDatabaseConfirmationInput.trimmingCharacters(in: .whitespaces).lowercased() != "yes")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes all visited cells and all flags. You cannot undo this. Type \"yes\" to confirm.")
+        }
     }
 
     /// Sends the pattern that must repeat now to the flasher:
@@ -389,6 +408,21 @@ struct ContentView: View {
         } catch {
             print("Failed to import database: \(error)")
         }
+    }
+
+    private func clearDatabase() {
+        do {
+            try CellStore.shared.deleteAllCellsAndFlags()
+        } catch {
+            print("Failed to clear database: \(error)")
+        }
+        selectedCell.clear()
+        FlagStore.shared.load()
+        if let mapView {
+            VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
+            mapView.syncFlagAnnotations()
+        }
+        updateRepeatedFlashing()
     }
 
     private func importGoogleTimeline(result: Result<[URL], Error>) {
