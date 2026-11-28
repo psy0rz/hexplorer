@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftyH3
 
 struct CellInfoPanel: View {
-    let state: SelectedCellState
+    let selectedCellState: SelectedCellState
     var onDelete: (() -> Void)? = nil
     var onAddFlag: (() -> Void)? = nil
 
@@ -10,8 +10,9 @@ struct CellInfoPanel: View {
     /// The text of the alert after a failed delete, or nil when no alert shows.
     @State private var deleteFailureText: String?
 
-    private var info: VisitedCell? { state.selectedCellInfo }
-    private var resolution: Int { state.selectedCellResolution }
+    /// The stored visit data of the selected cell, or nil when the cell is not visited.
+    private var visitedCell: VisitedCell? { selectedCellState.selectedVisitedCell }
+    private var resolution: Int { selectedCellState.selectedCellResolution }
 
     /// The average edge length of a cell at the selected resolution, from H3.
     private var edgeLength: String {
@@ -21,51 +22,52 @@ struct CellInfoPanel: View {
         return String(format: "~%.0f m", edgeLengthMeters)
     }
 
+    /// The part of the leaf cells in the selected cell that is visited, from 0 to 1.
     private var leafFraction: Double {
-        guard let info else { return 0 }
-        let depth = CellStore.maxResolution - resolution
-        if depth <= 0 { return 1.0 }
-        guard info.visitedLeaves > 0 else { return 0 }
-        let total = pow(7.0, Double(depth))
-        return min(Double(info.visitedLeaves) / total, 1.0)
+        guard let visitedCell else { return 0 }
+        let resolutionStepsToLeaves = CellStore.maxResolution - resolution
+        if resolutionStepsToLeaves <= 0 { return 1.0 }
+        guard visitedCell.visitedLeaves > 0 else { return 0 }
+        let leafCount = pow(7.0, Double(resolutionStepsToLeaves))
+        return min(Double(visitedCell.visitedLeaves) / leafCount, 1.0)
     }
 
     /// The score that the coverage filter uses (see `VisitedHexagonOverlays.explorationScore`).
     private var explorationScore: Double {
-        guard let info, let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return 0 }
-        return VisitedHexagonOverlays.explorationScore(visitedLeaves: info.visitedLeaves, resolution: cellResolution)
+        guard let visitedCell, let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return 0 }
+        return VisitedHexagonOverlays.explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: cellResolution)
     }
 
     private var coverageText: String {
-        guard let info else { return "Not yet visited" }
+        guard let visitedCell else { return "Not yet visited" }
         let isLeaf = resolution >= CellStore.maxResolution
-        let leaves = isLeaf ? 1 : info.visitedLeaves
-        return "\(leaves) \(leaves == 1 ? "cell" : "cells") · \(Int(leafFraction * 100))% · score \(String(format: "%.2f", explorationScore))"
+        let visitedLeafCount = isLeaf ? 1 : visitedCell.visitedLeaves
+        return "\(visitedLeafCount) \(visitedLeafCount == 1 ? "cell" : "cells") ·\(Int(leafFraction * 100))% · score \(String(format: "%.2f", explorationScore))"
     }
 
     private var cellIDHex: String {
-        guard let id = state.selectedCellIndex else { return "" }
-        return String(id, radix: 16, uppercase: true)
+        guard let selectedCellIndex = selectedCellState.selectedCellIndex else { return "" }
+        return String(selectedCellIndex, radix: 16, uppercase: true)
     }
 
     /// The center of the selected cell, packaged for the share sheet.
     private var sharedCellLocation: SharedCellLocation? {
-        guard let id = state.selectedCellIndex,
-              let center = try? H3Cell(id).center else { return nil }
+        guard let selectedCellIndex = selectedCellState.selectedCellIndex,
+              let cellCenter = try? H3Cell(selectedCellIndex).center else { return nil }
         return SharedCellLocation(
             name: "Hexplorer cell \(cellIDHex)",
-            latitude: center.latitudeDegs,
-            longitude: center.longitudeDegs
+            latitude: cellCenter.latitudeDegs,
+            longitude: cellCenter.longitudeDegs
         )
     }
 
     private var resolutionBinding: Binding<Int> {
         Binding(
             get: { resolution },
-            set: { newVal in
-                let clamped = min(max(newVal, 0), CellStore.maxResolution)
-                if clamped != state.selectedCellResolution {
-                    state.reselect(at: clamped)
+            set: { steppedResolution in
+                let clampedResolution = min(max(steppedResolution, 0), CellStore.maxResolution)
+                if clampedResolution != selectedCellState.selectedCellResolution {
+                    selectedCellState.reselect(at: clampedResolution)
                 }
             }
         )
@@ -111,7 +113,7 @@ struct CellInfoPanel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Spacer()
-            Button { state.clear() } label: {
+            Button { selectedCellState.clear() } label: {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundStyle(.secondary)
                     .font(.title3)
@@ -126,9 +128,9 @@ struct CellInfoPanel: View {
             LabeledContent("Level", value: "\(resolution)")
         }
         LabeledContent("Size", value: edgeLength)
-        LabeledContent("Discovered", value: info.map { $0.firstVisitedAt.formatted(.relative(presentation: .named)) } ?? "—")
-        LabeledContent("Last visit", value: info.map { $0.lastVisitedAt.formatted(.relative(presentation: .named)) } ?? "—")
-        LabeledContent("Visits", value: info.map { "\($0.visitCount)" } ?? "—")
+        LabeledContent("Discovered", value: visitedCell.map { $0.firstVisitedAt.formatted(.relative(presentation: .named)) } ?? "—")
+        LabeledContent("Last visit", value: visitedCell.map { $0.lastVisitedAt.formatted(.relative(presentation: .named)) } ?? "—")
+        LabeledContent("Visits", value: visitedCell.map { "\($0.visitCount)" } ?? "—")
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Coverage")
@@ -137,15 +139,15 @@ struct CellInfoPanel: View {
                 Spacer()
                 Text(coverageText)
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(info == nil ? .secondary : .primary)
-                    .italic(info == nil)
+                    .foregroundStyle(visitedCell == nil ? .secondary : .primary)
+                    .italic(visitedCell == nil)
             }
-            GeometryReader { geo in
+            GeometryReader { coverageBarGeometry in
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.2))
                     RoundedRectangle(cornerRadius: 4)
                         .fill(LinearGradient(colors: [.yellow, .orange], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: geo.size.width * CGFloat(leafFraction))
+                        .frame(width: coverageBarGeometry.size.width * CGFloat(leafFraction))
                 }
             }
             .frame(height: 8)
@@ -196,7 +198,7 @@ struct CellInfoPanel: View {
             }
             .buttonStyle(.bordered)
             .tint(.red)
-            .disabled(info == nil)
+            .disabled(visitedCell == nil)
             .accessibilityLabel("Delete visits in this cell")
             .confirmationDialog(
                 "Delete all visited leaves in this cell?",
@@ -204,14 +206,14 @@ struct CellInfoPanel: View {
                 titleVisibility: .visible
             ) {
                 Button("Delete", role: .destructive) {
-                    guard let selectedCellIndex = state.selectedCellIndex else { return }
+                    guard let selectedCellIndex = selectedCellState.selectedCellIndex else { return }
                     do {
                         try CellStore.shared.deleteLeavesInCell(h3Index: selectedCellIndex)
                     } catch {
                         print("Failed to delete the visits in a cell: \(error)")
                         deleteFailureText = "The visits in this cell were not deleted: \(error.localizedDescription)"
                     }
-                    state.reselect(at: resolution)
+                    selectedCellState.reselect(at: resolution)
                     onDelete?()
                 }
             }

@@ -176,7 +176,7 @@ struct ContentView: View {
                 Spacer()
                 if selectedCell.selectedCellIndex != nil, activePanel == nil {
                     CellInfoPanel(
-                        state: selectedCell,
+                        selectedCellState: selectedCell,
                         onDelete: reloadHexagonOverlays,
                         onAddFlag: {
                             guard let tappedCoordinate = selectedCell.tappedCoordinate else { return }
@@ -284,7 +284,7 @@ struct ContentView: View {
         }
         .onChange(of: tracker.flushCount) {
             // New visits can change the data of the selected cell. Its panel shows it also after a background flush.
-            selectedCell.reloadSelectedCellInfo()
+            selectedCell.reloadSelectedVisitedCell()
             // When the app is not active, nobody sees the map. The reload on activation shows the new cells.
             guard scenePhase == .active else { return }
             reloadHexagonOverlays()
@@ -381,7 +381,7 @@ struct ContentView: View {
             return
         }
         if selectedCell.selectedCellIndex != nil {
-            let cellsInVisitOrder = selectedCell.selectedCellInfo.map {
+            let cellsInVisitOrder = selectedCell.selectedVisitedCell.map {
                 CellStore.shared.cellsVisitedAround($0, count: 5)
             } ?? []
             CellFlasher.shared.repeatFlashing(cells: cellsInVisitOrder.map { H3Cell($0.h3Index) },
@@ -446,7 +446,7 @@ struct ContentView: View {
                 let importedLeafCellCount = try await Task.detached(priority: .userInitiated) {
                     try cellStore.importDatabase(from: sourceURL)
                 }.value
-                FlagStore.shared.load()
+                FlagStore.shared.reloadFromDatabase()
                 resultMessage = ResultMessage(
                     title: "Database Import",
                     text: "Imported \(importedLeafCellCount) visited cells and \(FlagStore.shared.flags.count) flags.")
@@ -469,7 +469,7 @@ struct ContentView: View {
                 title: "Clear Database",
                 text: "The clear failed: \(error.localizedDescription)")
         }
-        FlagStore.shared.load()
+        FlagStore.shared.reloadFromDatabase()
         showReplacedCellsAndFlags()
     }
 
@@ -509,7 +509,7 @@ struct ContentView: View {
                     title: "Google Timeline Import",
                     text: "The import failed: \(error.localizedDescription)")
             }
-            selectedCell.reloadSelectedCellInfo()
+            selectedCell.reloadSelectedVisitedCell()
             reloadHexagonOverlays()
             updateRepeatedFlashing()
         }

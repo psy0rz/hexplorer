@@ -62,7 +62,7 @@ final class CellStore {
     /// that index only for queries with the same expression text. So all queries must use this constant.
     nonisolated private static let resolutionSQL = "((h3Index >> 52) & 15)"
 
-    nonisolated let db: DatabasePool
+    nonisolated let databasePool: DatabasePool
 
     let databaseURL: URL = FileManager.default
         .urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -70,8 +70,8 @@ final class CellStore {
 
     private init() {
         do {
-            db = try DatabasePool(path: databaseURL.path)
-            try Self.migrator.migrate(db)
+            databasePool = try DatabasePool(path: databaseURL.path)
+            try Self.migrator.migrate(databasePool)
         } catch {
             fatalError("Failed to initialize CellStore: \(error)")
         }
@@ -92,21 +92,21 @@ final class CellStore {
         // so `ifNotExists` makes this a no-op for them. The visit times are DATETIME columns:
         // that name is only a hint for SQLite, so they can hold the integers of the next migration.
         migrator.registerMigration("createTables") { db in
-            try db.create(table: "visitedCell", ifNotExists: true) { t in
-                t.primaryKey("h3Index", .integer)
-                t.column("firstVisitedAt", .datetime).notNull()
-                t.column("lastVisitedAt", .datetime).notNull()
-                t.column("visitCount", .integer).notNull().defaults(to: 1)
-                t.column("visitedChildren", .integer).notNull().defaults(to: 0)
-                t.column("visitedLeaves", .integer).notNull().defaults(to: 0)
+            try db.create(table: "visitedCell", ifNotExists: true) { visitedCellTable in
+                visitedCellTable.primaryKey("h3Index", .integer)
+                visitedCellTable.column("firstVisitedAt", .datetime).notNull()
+                visitedCellTable.column("lastVisitedAt", .datetime).notNull()
+                visitedCellTable.column("visitCount", .integer).notNull().defaults(to: 1)
+                visitedCellTable.column("visitedChildren", .integer).notNull().defaults(to: 0)
+                visitedCellTable.column("visitedLeaves", .integer).notNull().defaults(to: 0)
             }
-            try db.create(table: "flag", ifNotExists: true) { t in
-                t.column("id", .text).primaryKey()
-                t.column("latitude", .double).notNull()
-                t.column("longitude", .double).notNull()
-                t.column("label", .text).notNull().defaults(to: "")
-                t.column("color", .text).notNull().defaults(to: "red")
-                t.column("priority", .text).notNull().defaults(to: "high")
+            try db.create(table: "flag", ifNotExists: true) { flagTable in
+                flagTable.column("id", .text).primaryKey()
+                flagTable.column("latitude", .double).notNull()
+                flagTable.column("longitude", .double).notNull()
+                flagTable.column("label", .text).notNull().defaults(to: "")
+                flagTable.column("color", .text).notNull().defaults(to: "red")
+                flagTable.column("priority", .text).notNull().defaults(to: "high")
             }
         }
 
@@ -159,7 +159,7 @@ final class CellStore {
         var insertedRowCount = 0
         var updatedRowCount = 0
         var unchangedLocationCount = 0
-        try db.write { [leafResolution = Self.leafResolution] db in
+        try databasePool.write { [leafResolution = Self.leafResolution] db in
             for visit in visits {
                 let latLng = H3LatLng(
                     latitudeDegs: visit.latitude,
@@ -187,7 +187,7 @@ final class CellStore {
 
     /// Deletes all visited cells and all flags.
     func deleteAllCellsAndFlags() throws {
-        try db.write { db in
+        try databasePool.write { db in
             try db.execute(sql: "DELETE FROM visitedCell")
             try db.execute(sql: "DELETE FROM flag")
         }
@@ -213,7 +213,7 @@ final class CellStore {
             leafIDRange = firstLeafDescendant.id...lastLeafDescendant.id
         }
 
-        try db.write { db in
+        try databasePool.write { db in
             // H3 indexes have the highest bit 0, so their Int64 values have the same order.
             let visitedLeafIDs = try UInt64.fetchAll(
                 db,
@@ -237,26 +237,26 @@ final class CellStore {
         try VisitedCell.deleteOne(db, key: leafKey)
 
         var childWasDeleted = true
-        var cell: H3Cell? = try? leafCell.parent()
+        var nextAncestor: H3Cell? = try? leafCell.parent()
 
-        while let current = cell {
-            let key = ["h3Index": Int64(bitPattern: current.id)]
-            guard var row = try VisitedCell.fetchOne(db, key: key) else { break }
+        while let ancestor = nextAncestor {
+            let ancestorKey = ["h3Index": Int64(bitPattern: ancestor.id)]
+            guard var ancestorRow = try VisitedCell.fetchOne(db, key: ancestorKey) else { break }
 
             if childWasDeleted {
-                row.visitedChildren -= 1
+                ancestorRow.visitedChildren -= 1
             }
-            row.visitedLeaves -= 1
+            ancestorRow.visitedLeaves -= 1
 
-            if row.visitedChildren <= 0 {
-                try VisitedCell.deleteOne(db, key: key)
+            if ancestorRow.visitedChildren <= 0 {
+                try VisitedCell.deleteOne(db, key: ancestorKey)
                 childWasDeleted = true
             } else {
-                try row.update(db)
+                try ancestorRow.update(db)
                 childWasDeleted = false
             }
 
-            cell = try? current.parent()
+            nextAncestor = try? ancestor.parent()
         }
     }
 
@@ -265,7 +265,7 @@ final class CellStore {
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("hexplorer.sqlite")
         try? FileManager.default.removeItem(at: tempURL)
-        _ = try db.backup(to: DatabaseQueue(path: tempURL.path))
+        _ = try databasePool.backup(to: DatabaseQueue(path: tempURL.path))
         return tempURL
     }
 
@@ -289,7 +289,7 @@ final class CellStore {
         try Self.upgradeImportedFile(at: tempURL)
 
         // ATTACH is not possible inside a transaction.
-        try db.barrierWriteWithoutTransaction { db in
+        try databasePool.barrierWriteWithoutTransaction { db in
             try db.execute(sql: "ATTACH DATABASE ? AS importSource", arguments: [tempURL.path])
             defer { try? db.execute(sql: "DETACH DATABASE importSource") }
 
@@ -307,7 +307,7 @@ final class CellStore {
             }
         }
         print("import db done")
-        return try db.read { db in
+        return try databasePool.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM visitedCell WHERE \(Self.resolutionSQL) = ?",
                              arguments: [Self.maxResolution]) ?? 0
         }
@@ -363,7 +363,7 @@ final class CellStore {
     func visitedCells(among ids: Set<UInt64>) -> [UInt64: VisitedCell] {
         guard !ids.isEmpty else { return [:] }
         do {
-            return try db.read { db in
+            return try databasePool.read { db in
                 let placeholders = databaseQuestionMarks(count: ids.count)
                 let sql = "SELECT * FROM visitedCell WHERE h3Index IN (\(placeholders))"
                 let arguments = StatementArguments(ids.map { DatabaseValue(value: Int64(bitPattern: $0)) })
@@ -379,7 +379,7 @@ final class CellStore {
     /// Returns the `count` cells at the resolution that were last visited most recently. The list is in time order, oldest first.
     func cellsVisitedLast(atResolution resolution: Int, count: Int) -> [VisitedCell] {
         do {
-            return try db.read { db in
+            return try databasePool.read { db in
                 let sql = """
                     SELECT * FROM visitedCell
                     WHERE \(Self.resolutionSQL) = ?
@@ -403,7 +403,7 @@ final class CellStore {
         let resolutionNumber = Int64(resolution.rawValue)
         let centerH3Index = Int64(bitPattern: centerCell.h3Index)
         do {
-            return try db.read { db in
+            return try databasePool.read { db in
                 // A row-value comparison, so SQLite can use the index for the range.
                 let beforeSQL = """
                     SELECT * FROM visitedCell
@@ -447,57 +447,57 @@ final class CellStore {
         guard let leafCell = try? latLng.cell(at: leafResolution) else { return (insertedRowCount, updatedRowCount) }
 
         // 1. Walk the parent chain to collect all cell IDs.
-        var chain: [H3Cell] = []
-        var cell: H3Cell? = leafCell
-        while let current = cell {
-            chain.append(current)
-            cell = try? current.parent()
+        var parentChain: [H3Cell] = []
+        var nextChainCell: H3Cell? = leafCell
+        while let chainCell = nextChainCell {
+            parentChain.append(chainCell)
+            nextChainCell = try? chainCell.parent()
         }
 
-        // 2. Single SELECT to fetch all existing rows.
-        let ids = chain.map { Int64(bitPattern: $0.id) }
-        let placeholders = databaseQuestionMarks(count: ids.count)
+        // 2. Single SELECT to fetch all stored rows of the chain.
+        let chainH3Indexes = parentChain.map { Int64(bitPattern: $0.id) }
+        let placeholders = databaseQuestionMarks(count: chainH3Indexes.count)
         let sql = "SELECT * FROM visitedCell WHERE h3Index IN (\(placeholders))"
-        let rows = try VisitedCell.fetchAll(db, sql: sql, arguments: StatementArguments(ids))
-        let existingMap = Dictionary(uniqueKeysWithValues: rows.map { ($0.h3Index, $0) })
+        let storedRows = try VisitedCell.fetchAll(db, sql: sql, arguments: StatementArguments(chainH3Indexes))
+        let storedRowsByH3Index = Dictionary(uniqueKeysWithValues: storedRows.map { ($0.h3Index, $0) })
 
         // 3. Walk the chain and upsert using in-memory lookup.
         var leafIsNew = false
         var childIsNew = false
 
         // The chain goes from the leaf up to res 0, so each cell is the parent of the cell before it.
-        for current in chain {
-            let isLeaf = current == leafCell
-            if var existing = existingMap[current.id] {
+        for chainCell in parentChain {
+            let isLeaf = chainCell == leafCell
+            if var storedRow = storedRowsByH3Index[chainCell.id] {
                 // The cell is known: update its row.
 
                 // An import can give visits that are older than the stored visits,
                 // so the visit can be before the first visit or after the last visit.
-                let isBeforeFirstVisit = visitedAt < existing.firstVisitedAt
-                let isAfterLastVisit = visitedAt > existing.lastVisitedAt
+                let isBeforeFirstVisit = visitedAt < storedRow.firstVisitedAt
+                let isAfterLastVisit = visitedAt > storedRow.lastVisitedAt
                 // The visit times always change, but a visit counts as a new visit only when it is
                 // more than 5 minutes after the last visit or more than 5 minutes before the first visit.
-                let countsAsNewVisit = visitedAt.timeIntervalSince(existing.lastVisitedAt) > 300
-                    || existing.firstVisitedAt.timeIntervalSince(visitedAt) > 300
+                let countsAsNewVisit = visitedAt.timeIntervalSince(storedRow.lastVisitedAt) > 300
+                    || storedRow.firstVisitedAt.timeIntervalSince(visitedAt) > 300
                 // Nothing changes for this cell, so nothing changes for its parents:
                 // a parent covers the visit times of its child. Stop here to save the writes.
                 if !isBeforeFirstVisit && !isAfterLastVisit && !childIsNew && !leafIsNew {
                     return (insertedRowCount, updatedRowCount)
                 }
-                if countsAsNewVisit { existing.visitCount += 1 }
-                existing.firstVisitedAt = min(existing.firstVisitedAt, visitedAt)
-                existing.lastVisitedAt = max(existing.lastVisitedAt, visitedAt)
+                if countsAsNewVisit { storedRow.visitCount += 1 }
+                storedRow.firstVisitedAt = min(storedRow.firstVisitedAt, visitedAt)
+                storedRow.lastVisitedAt = max(storedRow.lastVisitedAt, visitedAt)
                 if isLeaf {
                     // A leaf has no children in the database. It counts as fully visited:
                     // 7 is the number of children of an H3 cell.
-                    existing.visitedChildren = 7
+                    storedRow.visitedChildren = 7
                 } else if childIsNew {
                     // The child below was inserted just now, so this cell has one more visited child.
-                    existing.visitedChildren += 1
+                    storedRow.visitedChildren += 1
                 }
                 // A new leaf is one more visited leaf for each ancestor.
-                if leafIsNew { existing.visitedLeaves += 1 }
-                try existing.update(db)
+                if leafIsNew { storedRow.visitedLeaves += 1 }
+                try storedRow.update(db)
                 updatedRowCount += 1
                 // This cell was known, so for its parent it is not a new child.
                 childIsNew = false
@@ -505,7 +505,7 @@ final class CellStore {
                 // The cell is not known: insert a row. The first row inserted is the leaf,
                 // and each parent above a new cell gets one visited child.
                 try VisitedCell(
-                    h3Index: current.id,
+                    h3Index: chainCell.id,
                     firstVisitedAt: visitedAt,
                     lastVisitedAt: visitedAt,
                     visitCount: 1,

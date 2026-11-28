@@ -80,12 +80,12 @@ struct FlagEditorPanel: View {
 
         // Color swatches
         HStack(spacing: 10) {
-            ForEach(FlagColor.allCases) { c in
+            ForEach(FlagColor.allCases) { swatchColor in
                 Circle()
-                    .fill(Color(c.uiColor))
+                    .fill(Color(swatchColor.uiColor))
                     .frame(width: 26, height: 26)
-                    .overlay(Circle().strokeBorder(Color.primary, lineWidth: color == c ? 2.5 : 0))
-                    .onTapGesture { color = c }
+                    .overlay(Circle().strokeBorder(Color.primary, lineWidth: color == swatchColor ? 2.5 : 0))
+                    .onTapGesture { color = swatchColor }
             }
             Spacer()
         }

@@ -4,36 +4,36 @@ import MapKit
 struct HexagonHighlightView: View {
     let mapView: MKMapView
 
-    private var state: SelectedCellState { SelectedCellState.shared }
+    private var selectedCellState: SelectedCellState { SelectedCellState.shared }
 
     var body: some View {
         // The screen points come from the map view, which SwiftUI does not observe.
         // This read makes SwiftUI draw the view again at each map move.
-        let _ = state.mapViewportVersion
-        let screenPts = state.selectedCellBoundary.map { coord in
-            mapView.convert(coord, toPointTo: mapView)
+        let _ = selectedCellState.mapViewportVersion
+        let cellBoundaryScreenPoints = selectedCellState.selectedCellBoundary.map { boundaryCoordinate in
+            mapView.convert(boundaryCoordinate, toPointTo: mapView)
         }
 
         ZStack {
             // Crosshair centered on the tapped coordinate.
-            if let coord = state.tappedCoordinate {
-                let pt = mapView.convert(coord, toPointTo: mapView)
-                GeometryReader { geo in
-                    Path { p in
+            if let tappedCoordinate = selectedCellState.tappedCoordinate {
+                let tappedScreenPoint = mapView.convert(tappedCoordinate, toPointTo: mapView)
+                GeometryReader { highlightGeometry in
+                    Path { crosshairPath in
                         // Horizontal line.
-                        p.move(to: CGPoint(x: 0, y: pt.y))
-                        p.addLine(to: CGPoint(x: geo.size.width, y: pt.y))
+                        crosshairPath.move(to: CGPoint(x: 0, y: tappedScreenPoint.y))
+                        crosshairPath.addLine(to: CGPoint(x: highlightGeometry.size.width, y: tappedScreenPoint.y))
                         // Vertical line.
-                        p.move(to: CGPoint(x: pt.x, y: 0))
-                        p.addLine(to: CGPoint(x: pt.x, y: geo.size.height))
+                        crosshairPath.move(to: CGPoint(x: tappedScreenPoint.x, y: 0))
+                        crosshairPath.addLine(to: CGPoint(x: tappedScreenPoint.x, y: highlightGeometry.size.height))
                     }
                     .stroke(Color.yellow.opacity(0.6), lineWidth: 2)
                 }
             }
 
-            if screenPts.count >= 3 {
+            if cellBoundaryScreenPoints.count >= 3 {
                 // Stroke with stacked shadows for the glow effect.
-                HexPolygon(points: screenPts)
+                HexPolygon(points: cellBoundaryScreenPoints)
                     .stroke(Color.yellow.opacity(0.95), lineWidth: 2.5)
                     .shadow(color: .yellow, radius: 6)
                     .shadow(color: .yellow, radius: 12)
@@ -48,12 +48,11 @@ struct HexPolygon: Shape {
     var points: [CGPoint]
 
     func path(in rect: CGRect) -> Path {
-        var p = Path()
-        guard let first = points.first else { return p }
-        p.move(to: first)
-        for pt in points.dropFirst() { p.addLine(to: pt) }
-        p.closeSubpath()
-        return p
+        var polygonPath = Path()
+        guard let firstPoint = points.first else { return polygonPath }
+        polygonPath.move(to: firstPoint)
+        for nextPoint in points.dropFirst() { polygonPath.addLine(to: nextPoint) }
+        polygonPath.closeSubpath()
+        return polygonPath
     }
 }
-

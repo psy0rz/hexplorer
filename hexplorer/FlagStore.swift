@@ -110,26 +110,26 @@ final class FlagStore {
 
     private(set) var flags: [MapFlag] = []
 
-    private var db: DatabasePool { CellStore.shared.db }
+    private var databasePool: DatabasePool { CellStore.shared.databasePool }
 
     private init() {
-        load()
+        reloadFromDatabase()
     }
 
     func addFlag(_ flag: MapFlag) {
         do {
-            try db.write { db in try flag.insert(db) }
+            try databasePool.write { db in try flag.insert(db) }
             flags.append(flag)
         } catch {
             print("FlagStore addFlag error: \(error)")
         }
     }
 
-    func updateFlag(_ updated: MapFlag) {
+    func updateFlag(_ editedFlag: MapFlag) {
         do {
-            try db.write { db in try updated.update(db) }
-            if let idx = flags.firstIndex(where: { $0.id == updated.id }) {
-                flags[idx] = updated
+            try databasePool.write { db in try editedFlag.update(db) }
+            if let editedFlagIndex = flags.firstIndex(where: { $0.id == editedFlag.id }) {
+                flags[editedFlagIndex] = editedFlag
             }
         } catch {
             print("FlagStore updateFlag error: \(error)")
@@ -138,20 +138,19 @@ final class FlagStore {
 
     func removeFlag(id: UUID) {
         do {
-            _ = try db.write { db in try MapFlag.deleteOne(db, key: id) }
+            _ = try databasePool.write { db in try MapFlag.deleteOne(db, key: id) }
             flags.removeAll { $0.id == id }
         } catch {
             print("FlagStore removeFlag error: \(error)")
         }
     }
 
-
-     func load() {
+    /// Reads all flags from the database again, for example after an import or a clear.
+    func reloadFromDatabase() {
         do {
-            flags = try db.read { db in try MapFlag.fetchAll(db) }
+            flags = try databasePool.read { db in try MapFlag.fetchAll(db) }
         } catch {
-            print("FlagStore load error: \(error)")
+            print("FlagStore reloadFromDatabase error: \(error)")
         }
     }
-
 }

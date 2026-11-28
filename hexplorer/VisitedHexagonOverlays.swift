@@ -6,8 +6,8 @@ import SwiftyH3
 private let targetEdgePixels: Double = 15
 
 /// Precomputed average edge lengths in meters for each H3 resolution (0–15).
-private let h3EdgeLengthMeters: [Double] = (0...15).map { res in
-    H3Cell.Resolution(rawValue: Int32(res))!.averageHexagonEdgeLength.value
+private let h3EdgeLengthMeters: [Double] = (0...15).map { resolutionNumber in
+    H3Cell.Resolution(rawValue: Int32(resolutionNumber))!.averageHexagonEdgeLength.value
 }
 
 extension MKMapView {
@@ -271,20 +271,20 @@ final class VisitedHexagonOverlays {
 
     /// Returns H3 cells within the region at the given resolution.
     private static func hexagons(in region: MKCoordinateRegion, resolution: H3Cell.Resolution) -> [H3Cell] {
-        let lat = region.center.latitude
-        let lng = region.center.longitude
-        let dLat = region.span.latitudeDelta / 2
-        let dLng = region.span.longitudeDelta / 2
+        let northLatitude = region.center.latitude + region.span.latitudeDelta / 2
+        let southLatitude = region.center.latitude - region.span.latitudeDelta / 2
+        let westLongitude = region.center.longitude - region.span.longitudeDelta / 2
+        let eastLongitude = region.center.longitude + region.span.longitudeDelta / 2
 
-        let polygon = H3Polygon([
-            H3LatLng(latitudeDegs: lat + dLat, longitudeDegs: lng - dLng),
-            H3LatLng(latitudeDegs: lat + dLat, longitudeDegs: lng + dLng),
-            H3LatLng(latitudeDegs: lat - dLat, longitudeDegs: lng + dLng),
-            H3LatLng(latitudeDegs: lat - dLat, longitudeDegs: lng - dLng),
+        let regionPolygon = H3Polygon([
+            H3LatLng(latitudeDegs: northLatitude, longitudeDegs: westLongitude),
+            H3LatLng(latitudeDegs: northLatitude, longitudeDegs: eastLongitude),
+            H3LatLng(latitudeDegs: southLatitude, longitudeDegs: eastLongitude),
+            H3LatLng(latitudeDegs: southLatitude, longitudeDegs: westLongitude),
         ])
 
         do {
-            return try polygon.cells(at: resolution)
+            return try regionPolygon.cells(at: resolution)
         } catch {
             print("Error getting cells: \(error)")
             return []
