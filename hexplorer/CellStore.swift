@@ -200,17 +200,25 @@ final class CellStore {
         // resolution, base cell and digits of the cell, and any digits below it. The first child
         // has the lowest index of the range and the last child the highest. `children(at:)` does not
         // make all children, so this does not make the (possibly millions of) leaf descendants.
-        // For a leaf cell, the range is only the cell itself.
-        guard let leafDescendants = try? cell.children(at: Self.leafResolution),
-              let firstLeafDescendant = leafDescendants.first,
-              let lastLeafDescendant = leafDescendants.last else { return }
+        let leafIDRange: ClosedRange<UInt64>
+        if try cell.resolution == Self.leafResolution {
+            // `children(at:)` throws for the resolution of the cell itself: it needs a finer one.
+            // A leaf cell is the only leaf in its range.
+            leafIDRange = cell.id...cell.id
+        } else {
+            let leafDescendants = try cell.children(at: Self.leafResolution)
+            // A valid cell above the leaf resolution always has leaf descendants.
+            guard let firstLeafDescendant = leafDescendants.first,
+                  let lastLeafDescendant = leafDescendants.last else { return }
+            leafIDRange = firstLeafDescendant.id...lastLeafDescendant.id
+        }
 
         try db.write { db in
             // H3 indexes have the highest bit 0, so their Int64 values have the same order.
             let visitedLeafIDs = try UInt64.fetchAll(
                 db,
                 sql: "SELECT h3Index FROM visitedCell WHERE h3Index BETWEEN ? AND ?",
-                arguments: [Int64(bitPattern: firstLeafDescendant.id), Int64(bitPattern: lastLeafDescendant.id)]
+                arguments: [Int64(bitPattern: leafIDRange.lowerBound), Int64(bitPattern: leafIDRange.upperBound)]
             )
             for visitedLeafID in visitedLeafIDs {
                 try Self.deleteLeaf(H3Cell(visitedLeafID), in: db)

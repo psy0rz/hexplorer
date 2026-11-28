@@ -154,6 +154,5 @@ struct FlagEditorPanel: View {
             FlagStore.shared.updateFlag(editedFlag)
         }
         onSave?()
-        SelectedCellState.shared.clear()
     }
 }

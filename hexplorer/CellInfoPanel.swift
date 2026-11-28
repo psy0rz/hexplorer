@@ -7,6 +7,8 @@ struct CellInfoPanel: View {
     var onAddFlag: (() -> Void)? = nil
 
     @State private var showDeleteConfirmation = false
+    /// The text of the alert after a failed delete, or nil when no alert shows.
+    @State private var deleteFailureText: String?
 
     private var info: VisitedCell? { state.selectedCellInfo }
     private var resolution: Int { state.selectedCellResolution }
@@ -82,7 +84,20 @@ struct CellInfoPanel: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
         .contentShape(Rectangle())
-        .onTapGesture { state.clear() }
+        // A tap on the panel does nothing, the same as on the other panels: a tap that misses
+        // a button must not close the panel. The close button closes it.
+        .onTapGesture {}
+        .alert(
+            "Delete Failed",
+            isPresented: Binding(
+                get: { deleteFailureText != nil },
+                set: { isPresented in if !isPresented { deleteFailureText = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(deleteFailureText ?? "")
+        }
     }
 
     @ViewBuilder
@@ -173,6 +188,7 @@ struct CellInfoPanel: View {
                         .padding(8)
                 }
                 .buttonStyle(.bordered)
+                .accessibilityLabel("Share location")
             }
 
             Button(role: .destructive) { showDeleteConfirmation = true } label: {
@@ -181,14 +197,20 @@ struct CellInfoPanel: View {
             .buttonStyle(.bordered)
             .tint(.red)
             .disabled(info == nil)
+            .accessibilityLabel("Delete visits in this cell")
             .confirmationDialog(
                 "Delete all visited leaves in this cell?",
                 isPresented: $showDeleteConfirmation,
                 titleVisibility: .visible
             ) {
                 Button("Delete", role: .destructive) {
-                    guard let id = state.selectedCellIndex else { return }
-                    try? CellStore.shared.deleteLeavesInCell(h3Index: id)
+                    guard let selectedCellIndex = state.selectedCellIndex else { return }
+                    do {
+                        try CellStore.shared.deleteLeavesInCell(h3Index: selectedCellIndex)
+                    } catch {
+                        print("Failed to delete the visits in a cell: \(error)")
+                        deleteFailureText = "The visits in this cell were not deleted: \(error.localizedDescription)"
+                    }
                     state.reselect(at: resolution)
                     onDelete?()
                 }
@@ -201,6 +223,7 @@ struct CellInfoPanel: View {
                     .padding(8)
             }
             .buttonStyle(.bordered)
+            .accessibilityLabel("Add flag")
 
         }
     }

@@ -36,8 +36,8 @@ private struct YesConfirmedAction {
     let run: () -> Void
 }
 
-/// The result of an import, shown to the user in an alert.
-private struct ImportResultMessage {
+/// The result of an import, or the failure of a database action, shown to the user in an alert.
+private struct ResultMessage {
     let title: String
     let text: String
 }
@@ -46,7 +46,7 @@ struct ContentView: View {
     @State private var mapView: MKMapView?
     @State private var showImportPicker = false
     @State private var fileImportKind: FileImportKind = .database
-    @State private var importResultMessage: ImportResultMessage?
+    @State private var resultMessage: ResultMessage?
     /// True while a database import runs.
     @State private var databaseImportIsRunning = false
     @State private var showExportPicker = false
@@ -190,6 +190,9 @@ struct ContentView: View {
                         onSave: {
                             mapView?.syncFlagAnnotations()
                             activePanel = nil
+                            // A new flag is made from the cell panel. After the save, the map shows
+                            // the flag, not the cell panel again.
+                            selectedCell.clear()
                         },
                         onCancel: {
                             activePanel = nil
@@ -330,17 +333,17 @@ struct ContentView: View {
             }
         
         }
-        //generic import result message
+        // The result of an import, or the failure of a database action.
         .alert(
-            importResultMessage?.title ?? "",
+            resultMessage?.title ?? "",
             isPresented: Binding(
-                get: { importResultMessage != nil },
-                set: { isPresented in if !isPresented { importResultMessage = nil } }
+                get: { resultMessage != nil },
+                set: { isPresented in if !isPresented { resultMessage = nil } }
             )
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(importResultMessage?.text ?? "")
+            Text(resultMessage?.text ?? "")
         }
         //generic type-yes-to-continue dialogbox
         .alert(
@@ -408,11 +411,14 @@ struct ContentView: View {
 
     private func exportDatabase() {
         do {
-            let url = try CellStore.shared.exportDatabase()
-            exportDocument = DatabaseDocument(url: url)
+            let exportFileURL = try CellStore.shared.exportDatabase()
+            exportDocument = try DatabaseDocument(url: exportFileURL)
             showExportPicker = true
         } catch {
             print("Failed to export database: \(error)")
+            resultMessage = ResultMessage(
+                title: "Database Export",
+                text: "The export failed: \(error.localizedDescription)")
         }
     }
 
@@ -423,7 +429,7 @@ struct ContentView: View {
 
     private func importDatabase(from sourceURL: URL) {
         guard sourceURL.startAccessingSecurityScopedResource() else {
-            importResultMessage = ImportResultMessage(
+            resultMessage = ResultMessage(
                 title: "Database Import",
                 text: "The import failed: the app cannot read \"\(sourceURL.lastPathComponent)\".")
             return
@@ -441,12 +447,12 @@ struct ContentView: View {
                     try cellStore.importDatabase(from: sourceURL)
                 }.value
                 FlagStore.shared.load()
-                importResultMessage = ImportResultMessage(
+                resultMessage = ResultMessage(
                     title: "Database Import",
                     text: "Imported \(importedLeafCellCount) visited cells and \(FlagStore.shared.flags.count) flags.")
             } catch {
                 print("Failed to import database: \(error)")
-                importResultMessage = ImportResultMessage(
+                resultMessage = ResultMessage(
                     title: "Database Import",
                     text: "The import failed: \(error.localizedDescription)")
             }
@@ -459,6 +465,9 @@ struct ContentView: View {
             try CellStore.shared.deleteAllCellsAndFlags()
         } catch {
             print("Failed to clear database: \(error)")
+            resultMessage = ResultMessage(
+                title: "Clear Database",
+                text: "The clear failed: \(error.localizedDescription)")
         }
         FlagStore.shared.load()
         showReplacedCellsAndFlags()
@@ -481,17 +490,22 @@ struct ContentView: View {
 
     private func importGoogleTimeline(result: Result<[URL], Error>) {
         guard let url = try? result.get().first else { return }
+        guard url.startAccessingSecurityScopedResource() else {
+            resultMessage = ResultMessage(
+                title: "Google Timeline Import",
+                text: "The import failed: the app cannot read \"\(url.lastPathComponent)\".")
+            return
+        }
         Task {
-            guard url.startAccessingSecurityScopedResource() else { return }
             defer { url.stopAccessingSecurityScopedResource() }
             do {
                 let newLeafCellCount = try await googleTimelineImporter.importTimeline(from: url)
-                importResultMessage = ImportResultMessage(
+                resultMessage = ResultMessage(
                     title: "Google Timeline Import",
                     text: "Imported \(googleTimelineImporter.totalLocationCount) locations with \(newLeafCellCount) new cells.")
             } catch {
                 print("Failed to import Google Timeline: \(error)")
-                importResultMessage = ImportResultMessage(
+                resultMessage = ResultMessage(
                     title: "Google Timeline Import",
                     text: "The import failed: \(error.localizedDescription)")
             }
@@ -509,8 +523,9 @@ struct DatabaseDocument: FileDocument {
 
     let data: Data
 
-    init(url: URL) {
-        self.data = (try? Data(contentsOf: url)) ?? Data()
+    /// Throws when the file cannot be read, so the export does not write an empty file.
+    init(url: URL) throws {
+        self.data = try Data(contentsOf: url)
     }
 
     init(configuration: ReadConfiguration) throws {
