@@ -28,39 +28,11 @@ private enum FileImportKind {
 }
 
 /// A destructive action that runs only after the user types "yes".
-private enum YesConfirmedAction: Identifiable {
-    case clearDatabase
-    case importDatabase(URL)
-
-    var id: String {
-        switch self {
-        case .clearDatabase: "clearDatabase"
-        case .importDatabase(let sourceURL): "importDatabase-\(sourceURL.absoluteString)"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .clearDatabase: "Clear Database"
-        case .importDatabase: "Import Database"
-        }
-    }
-
-    var confirmButtonTitle: String {
-        switch self {
-        case .clearDatabase: "Clear"
-        case .importDatabase: "Import"
-        }
-    }
-
-    var warningMessage: String {
-        switch self {
-        case .clearDatabase:
-            "This deletes all visited cells and all flags. You cannot undo this. Type \"yes\" to confirm."
-        case .importDatabase(let sourceURL):
-            "This replaces all visited cells and all flags with the contents of \"\(sourceURL.lastPathComponent)\". You cannot undo this. Type \"yes\" to confirm."
-        }
-    }
+private struct YesConfirmedAction {
+    let title: String
+    let warningMessage: String
+    let confirmButtonTitle: String
+    let run: () -> Void
 }
 
 /// The result of an import, shown to the user in an alert.
@@ -169,7 +141,11 @@ struct ContentView: View {
                             }
                             .disabled(googleTimelineImporter.isImporting)
                             Button(role: .destructive, action: {
-                                requestYesConfirmation(for: .clearDatabase)
+                                requestYesConfirmation(for: YesConfirmedAction(
+                                    title: "Clear Database",
+                                    warningMessage: "This deletes all visited cells and all flags. You cannot undo this. Type \"yes\" to confirm.",
+                                    confirmButtonTitle: "Clear",
+                                    run: clearDatabase))
                             }) {
                                 Label("Clear Database", systemImage: "trash")
                             }
@@ -361,7 +337,11 @@ struct ContentView: View {
             switch fileImportKind {
             case .database:
                 guard let sourceURL = try? result.get().first else { return }
-                requestYesConfirmation(for: .importDatabase(sourceURL))
+                requestYesConfirmation(for: YesConfirmedAction(
+                    title: "Import Database",
+                    warningMessage: "This replaces all visited cells and all flags with the contents of \"\(sourceURL.lastPathComponent)\". You cannot undo this. Type \"yes\" to confirm.",
+                    confirmButtonTitle: "Import",
+                    run: { importDatabase(from: sourceURL) }))
             case .googleTimeline: importGoogleTimeline(result: result)
             }
         
@@ -391,7 +371,7 @@ struct ContentView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button(confirmedAction.confirmButtonTitle, role: .destructive) {
-                runYesConfirmedAction(confirmedAction)
+                confirmedAction.run()
             }
             .disabled(yesConfirmationInput.trimmingCharacters(in: .whitespaces).lowercased() != "yes")
             Button("Cancel", role: .cancel) {}
@@ -455,13 +435,6 @@ struct ContentView: View {
     private func requestYesConfirmation(for action: YesConfirmedAction) {
         yesConfirmationInput = ""
         pendingYesConfirmedAction = action
-    }
-
-    private func runYesConfirmedAction(_ confirmedAction: YesConfirmedAction) {
-        switch confirmedAction {
-        case .clearDatabase: clearDatabase()
-        case .importDatabase(let sourceURL): importDatabase(from: sourceURL)
-        }
     }
 
     private func importDatabase(from sourceURL: URL) {
