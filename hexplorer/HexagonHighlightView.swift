@@ -6,9 +6,10 @@ struct HexagonHighlightView: View {
 
     private var state: SelectedCellState { SelectedCellState.shared }
 
-    @State private var viewportVersion: Int = 0
-
     var body: some View {
+        // The screen points come from the map view, which SwiftUI does not observe.
+        // This read makes SwiftUI draw the view again at each map move.
+        let _ = state.mapViewportVersion
         let screenPts = state.selectedCellBoundary.map { coord in
             mapView.convert(coord, toPointTo: mapView)
         }
@@ -45,10 +46,6 @@ struct HexagonHighlightView: View {
             }
         }
         .allowsHitTesting(false)
-        .onReceive(NotificationCenter.default.publisher(for: .mapViewportChanged)) { _ in
-            viewportVersion &+= 1
-        }
-        .id(viewportVersion)
     }
 }
 

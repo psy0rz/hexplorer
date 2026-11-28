@@ -35,6 +35,11 @@ final class CellStore {
     nonisolated private static let leafResolution = H3Cell.Resolution(rawValue: Int32(maxResolution))!
     nonisolated static let maxResolution = 13
 
+    /// The SQL expression that gives the resolution of a cell: bits 52–55 of its H3 index.
+    /// The index `visitedCell_resolution_lastVisitedAt` uses this expression, and SQLite uses
+    /// that index only for queries with the same expression text. So all queries must use this constant.
+    nonisolated private static let resolutionSQL = "((h3Index >> 52) & 15)"
+
     nonisolated let db: DatabasePool
 
     let databaseURL: URL = FileManager.default
@@ -55,6 +60,15 @@ final class CellStore {
                     t.column("visitedChildren", .integer).notNull().defaults(to: 0)
                     t.column("visitedLeaves", .integer).notNull().defaults(to: 0)
                 }
+                // For the queries on the cells of one resolution in visit order (the trail and the
+                // flash pattern of the selected cell). Without it, each query reads the full table.
+                // The index rows end with the rowid, which is h3Index, so the order by
+                // `lastVisitedAt, h3Index` comes directly from the index.
+                // An existing database gets the index at the first launch with this version.
+                try db.execute(sql: """
+                    CREATE INDEX IF NOT EXISTS visitedCell_resolution_lastVisitedAt
+                    ON visitedCell(\(Self.resolutionSQL), lastVisitedAt)
+                    """)
                 try db.create(table: "flag", ifNotExists: true) { t in
                     t.column("id", .text).primaryKey()
                     t.column("latitude", .double).notNull()
@@ -116,34 +130,24 @@ final class CellStore {
     /// Deletes all res-13 leaf descendants of the given cell index, then cleans up ancestors.
     func deleteLeavesInCell(h3Index: UInt64) throws {
         let cell = H3Cell(h3Index)
-        guard let resolution = try? cell.resolution else { return }
-        guard let leafResolution = H3Cell.Resolution(rawValue: Int32(Self.maxResolution)) else { return }
+        // The leaf descendants of a cell have one continuous range of H3 indexes: the same
+        // resolution, base cell and digits of the cell, and any digits below it. The first child
+        // has the lowest index of the range and the last child the highest. `children(at:)` does not
+        // make all children, so this does not make the (possibly millions of) leaf descendants.
+        // For a leaf cell, the range is only the cell itself.
+        guard let leafDescendants = try? cell.children(at: Self.leafResolution),
+              let firstLeafDescendant = leafDescendants.first,
+              let lastLeafDescendant = leafDescendants.last else { return }
 
-        if Int(resolution.rawValue) >= Self.maxResolution {
-            // The selected cell is itself a leaf — delete it directly.
-            try db.write { db in
-                try Self.deleteLeaf(cell, in: db)
-            }
-            return
-        }
-
-        // For higher-level cells, enumerate only the *visited* leaf rows in the
-        // DB, then filter to those that are actually descendants of `cell`.
-        // This avoids materialising the (potentially millions of) H3 leaf
-        // descendants when only a small fraction have been visited.
-        let ancestorResolution = resolution
-
-        try db.write { [leafResolution] db in
-            let sql = "SELECT * FROM visitedCell WHERE (h3Index >> 52) & 0xF = ?"
-            let leafRes = Int64(leafResolution.rawValue)
-            let visitedLeaves = try VisitedCell.fetchAll(db, sql: sql, arguments: [leafRes])
-
-            for row in visitedLeaves {
-                let leafCell = H3Cell(row.h3Index)
-                // Check if this leaf's ancestor at the target resolution matches.
-                guard let ancestor = try? leafCell.parent(at: ancestorResolution),
-                      ancestor.id == cell.id else { continue }
-                try Self.deleteLeaf(leafCell, in: db)
+        try db.write { db in
+            // H3 indexes have the highest bit 0, so their Int64 values have the same order.
+            let visitedLeafIDs = try UInt64.fetchAll(
+                db,
+                sql: "SELECT h3Index FROM visitedCell WHERE h3Index BETWEEN ? AND ?",
+                arguments: [Int64(bitPattern: firstLeafDescendant.id), Int64(bitPattern: lastLeafDescendant.id)]
+            )
+            for visitedLeafID in visitedLeafIDs {
+                try Self.deleteLeaf(H3Cell(visitedLeafID), in: db)
             }
         }
     }
@@ -222,8 +226,9 @@ final class CellStore {
     /// The file must have the `visitedCell` and `flag` tables with all the columns of this app.
     /// The rows are copied in one transaction: if the file is not valid, the current data stays.
     /// Returns the number of res-13 leaf cells in the imported database.
+    /// Nonisolated, so a large import can run off the main thread.
     @discardableResult
-    func importDatabase(from sourceURL: URL) throws -> Int {
+    nonisolated func importDatabase(from sourceURL: URL) throws -> Int {
         print("importing db")
         // Copy the file into the app's temp sandbox first. SQLite's C-level file
         // operations cannot use a security-scoped URL directly, even after
@@ -253,20 +258,19 @@ final class CellStore {
         }
         print("import db done")
         return try db.read { db in
-            // The resolution of an H3 index is in bits 52–55.
-            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM visitedCell WHERE (h3Index >> 52) & 15 = ?",
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM visitedCell WHERE \(Self.resolutionSQL) = ?",
                              arguments: [Self.maxResolution]) ?? 0
         }
     }
 
     /// Returns the column names of a table in an attached schema, or an empty set when the table does not exist.
-    private static func columnNames(ofTable tableName: String, inSchema schemaName: String, db: Database) throws -> Set<String> {
+    nonisolated private static func columnNames(ofTable tableName: String, inSchema schemaName: String, db: Database) throws -> Set<String> {
         let columnRows = try Row.fetchAll(db, sql: "PRAGMA \(schemaName).table_info(\(tableName.quotedDatabaseIdentifier))")
         return Set(columnRows.map { $0["name"] as String })
     }
 
     /// Throws when the table in the attached `importSource` schema is missing or lacks a column of the main schema.
-    private static func checkImportSourceHasColumns(ofTable tableName: String, db: Database) throws {
+    nonisolated private static func checkImportSourceHasColumns(ofTable tableName: String, db: Database) throws {
         let sourceColumns = try columnNames(ofTable: tableName, inSchema: "importSource", db: db)
         guard !sourceColumns.isEmpty else { throw DatabaseImportError.missingTable(tableName) }
         let destinationColumns = try columnNames(ofTable: tableName, inSchema: "main", db: db)
@@ -277,7 +281,7 @@ final class CellStore {
 
     /// Deletes all rows of a table in the main schema, then copies all rows of the same table
     /// from the attached `importSource` schema. Only the columns of the main schema are copied.
-    private static func replaceRows(ofTable tableName: String, db: Database) throws {
+    nonisolated private static func replaceRows(ofTable tableName: String, db: Database) throws {
         let destinationColumnList = try columnNames(ofTable: tableName, inSchema: "main", db: db)
             .map(\.quotedDatabaseIdentifier)
             .joined(separator: ", ")
@@ -311,7 +315,7 @@ final class CellStore {
             return try db.read { db in
                 let sql = """
                     SELECT * FROM visitedCell
-                    WHERE (h3Index >> 52) & 0xF = ?
+                    WHERE \(Self.resolutionSQL) = ?
                     ORDER BY lastVisitedAt DESC, h3Index DESC
                     LIMIT ?
                     """
@@ -333,22 +337,23 @@ final class CellStore {
         let centerH3Index = Int64(bitPattern: centerCell.h3Index)
         do {
             return try db.read { db in
+                // A row-value comparison, so SQLite can use the index for the range.
                 let beforeSQL = """
                     SELECT * FROM visitedCell
-                    WHERE (h3Index >> 52) & 0xF = ?
-                      AND (lastVisitedAt < ? OR (lastVisitedAt = ? AND h3Index < ?))
+                    WHERE \(Self.resolutionSQL) = ?
+                      AND (lastVisitedAt, h3Index) < (?, ?)
                     ORDER BY lastVisitedAt DESC, h3Index DESC
                     LIMIT ?
                     """
                 let afterSQL = """
                     SELECT * FROM visitedCell
-                    WHERE (h3Index >> 52) & 0xF = ?
-                      AND (lastVisitedAt > ? OR (lastVisitedAt = ? AND h3Index > ?))
+                    WHERE \(Self.resolutionSQL) = ?
+                      AND (lastVisitedAt, h3Index) > (?, ?)
                     ORDER BY lastVisitedAt ASC, h3Index ASC
                     LIMIT ?
                     """
                 let arguments: StatementArguments = [
-                    resolutionNumber, centerCell.lastVisitedAt, centerCell.lastVisitedAt, centerH3Index, count,
+                    resolutionNumber, centerCell.lastVisitedAt, centerH3Index, count,
                 ]
                 // The before query gives the nearest cell first, so reverse it into time order.
                 let cellsBefore = try VisitedCell.fetchAll(db, sql: beforeSQL, arguments: arguments).reversed()

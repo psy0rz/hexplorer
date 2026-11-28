@@ -47,6 +47,8 @@ struct ContentView: View {
     @State private var showImportPicker = false
     @State private var fileImportKind: FileImportKind = .database
     @State private var importResultMessage: ImportResultMessage?
+    /// True while a database import runs.
+    @State private var databaseImportIsRunning = false
     @State private var showExportPicker = false
     @State private var exportDocument: DatabaseDocument?
     @State private var pendingYesConfirmedAction: YesConfirmedAction?
@@ -63,6 +65,11 @@ struct ContentView: View {
     private var filterState = FilterState.shared
     private var mapLayerSettings = MapLayerSettings.shared
     private var googleTimelineImporter = GoogleTimelineImporter.shared
+
+    /// True while a database import or a Google Timeline import runs. Then no other import or clear can start.
+    private var importIsRunning: Bool {
+        databaseImportIsRunning || googleTimelineImporter.isImporting
+    }
 
     var body: some View {
         ZStack {
@@ -132,13 +139,14 @@ struct ContentView: View {
                             }) {
                                 Label("Import Database", systemImage: "square.and.arrow.down")
                             }
+                            .disabled(importIsRunning)
                             Button(action: {
                                 fileImportKind = .googleTimeline
                                 showImportPicker = true
                             }) {
                                 Label("Import Google Timeline", systemImage: "clock.arrow.circlepath")
                             }
-                            .disabled(googleTimelineImporter.isImporting)
+                            .disabled(importIsRunning)
                             Button(role: .destructive, action: {
                                 requestYesConfirmation(for: YesConfirmedAction(
                                     title: "Clear Database",
@@ -148,7 +156,7 @@ struct ContentView: View {
                             }) {
                                 Label("Clear Database", systemImage: "trash")
                             }
-                            .disabled(googleTimelineImporter.isImporting)
+                            .disabled(importIsRunning)
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .font(.headline)
@@ -426,25 +434,35 @@ struct ContentView: View {
                 text: "The import failed: the app cannot read \"\(sourceURL.lastPathComponent)\".")
             return
         }
-        defer { sourceURL.stopAccessingSecurityScopedResource() }
-        do {
-            let importedLeafCellCount = try CellStore.shared.importDatabase(from: sourceURL)
-            FlagStore.shared.load()
-            importResultMessage = ImportResultMessage(
-                title: "Database Import",
-                text: "Imported \(importedLeafCellCount) visited cells and \(FlagStore.shared.flags.count) flags.")
-        } catch {
-            print("Failed to import database: \(error)")
-            importResultMessage = ImportResultMessage(
-                title: "Database Import",
-                text: "The import failed: \(error.localizedDescription)")
+        databaseImportIsRunning = true
+        let cellStore = CellStore.shared
+        Task {
+            defer {
+                sourceURL.stopAccessingSecurityScopedResource()
+                databaseImportIsRunning = false
+            }
+            do {
+                // Off the main thread: the copy of a large file takes a long time.
+                let importedLeafCellCount = try await Task.detached(priority: .userInitiated) {
+                    try cellStore.importDatabase(from: sourceURL)
+                }.value
+                FlagStore.shared.load()
+                importResultMessage = ImportResultMessage(
+                    title: "Database Import",
+                    text: "Imported \(importedLeafCellCount) visited cells and \(FlagStore.shared.flags.count) flags.")
+            } catch {
+                print("Failed to import database: \(error)")
+                importResultMessage = ImportResultMessage(
+                    title: "Database Import",
+                    text: "The import failed: \(error.localizedDescription)")
+            }
+            selectedCell.clear()
+            if let mapView {
+                VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
+                mapView.syncFlagAnnotations()
+            }
+            updateRepeatedFlashing()
         }
-        selectedCell.clear()
-        if let mapView {
-            VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
-            mapView.syncFlagAnnotations()
-        }
-        updateRepeatedFlashing()
     }
 
     private func clearDatabase() {

@@ -92,7 +92,7 @@ extension MapView {
         }
 
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
-            NotificationCenter.default.post(name: .mapViewportChanged, object: mapView)
+            SelectedCellState.shared.mapViewportVersion &+= 1
             let zoomScale = MKZoomScale(mapView.bounds.width / CGFloat(mapView.visibleMapRect.size.width))
             let zoomResolution = h3Resolution(for: zoomScale, latitude: mapView.centerCoordinate.latitude)
             SelectedCellState.shared.currentZoomResolution = Int(zoomResolution.rawValue)
@@ -150,10 +150,4 @@ extension MapView {
             }
         }
     }
-}
-
-// MARK: - Notifications
-
-extension Notification.Name {
-    static let mapViewportChanged = Notification.Name("mapViewportChanged")
 }

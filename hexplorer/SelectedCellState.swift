@@ -24,6 +24,10 @@ final class SelectedCellState {
     /// The resolution derived from the current map zoom scale. Updated as the map scrolls/zooms.
     var currentZoomResolution: Int = 12
 
+    /// Increments at each change of the visible map region. The highlight reads it,
+    /// so it draws the selected cell again at its new screen position.
+    var mapViewportVersion = 0
+
     /// The coordinate that was tapped, used to re-resolve the cell when resolution changes.
     var tappedCoordinate: CLLocationCoordinate2D? = nil
 
