@@ -12,12 +12,24 @@ struct VisitedCell: Codable, FetchableRecord, PersistableRecord {
     var visitCount: Int
     var visitedChildren: Int
     var visitedLeaves: Int
+
+    // The visit times are stored as whole seconds since 1970 (an INTEGER), not as the GRDB default
+    // text "yyyy-MM-dd HH:mm:ss.SSS": the table and its index are less than half the size.
+    // Raw SQL does not use these strategies, so a raw query must bind `CellStore.unixSeconds(of:)`.
+    nonisolated static func databaseDateEncodingStrategy(for column: String) -> DatabaseDateEncodingStrategy {
+        .secondsSince1970
+    }
+
+    nonisolated static func databaseDateDecodingStrategy(for column: String) -> DatabaseDateDecodingStrategy {
+        .timeIntervalSince1970
+    }
 }
 
 /// The reason that a file cannot be imported as a Hexplorer database.
 enum DatabaseImportError: LocalizedError {
     case missingTable(String)
     case missingColumn(table: String, column: String)
+    case madeByNewerAppVersion
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +37,8 @@ enum DatabaseImportError: LocalizedError {
             "The file is not a Hexplorer database: the table \"\(tableName)\" is missing."
         case .missingColumn(let tableName, let columnName):
             "The file is not a Hexplorer database: the column \"\(columnName)\" of the table \"\(tableName)\" is missing."
+        case .madeByNewerAppVersion:
+            "The file comes from a newer version of Hexplorer. Update the app, then import the file again."
         }
     }
 }
@@ -47,40 +61,82 @@ final class CellStore {
         .appendingPathComponent("visited.sqlite")
 
     private init() {
-        let path = databaseURL.path
-
         do {
-            db = try DatabasePool(path: path)
-            try db.write { db in
-                try db.create(table: "visitedCell", ifNotExists: true) { t in
-                    t.primaryKey("h3Index", .integer)
-                    t.column("firstVisitedAt", .datetime).notNull()
-                    t.column("lastVisitedAt", .datetime).notNull()
-                    t.column("visitCount", .integer).notNull().defaults(to: 1)
-                    t.column("visitedChildren", .integer).notNull().defaults(to: 0)
-                    t.column("visitedLeaves", .integer).notNull().defaults(to: 0)
-                }
-                // For the queries on the cells of one resolution in visit order (the trail and the
-                // flash pattern of the selected cell). Without it, each query reads the full table.
-                // The index rows end with the rowid, which is h3Index, so the order by
-                // `lastVisitedAt, h3Index` comes directly from the index.
-                // An existing database gets the index at the first launch with this version.
-                try db.execute(sql: """
-                    CREATE INDEX IF NOT EXISTS visitedCell_resolution_lastVisitedAt
-                    ON visitedCell(\(Self.resolutionSQL), lastVisitedAt)
-                    """)
-                try db.create(table: "flag", ifNotExists: true) { t in
-                    t.column("id", .text).primaryKey()
-                    t.column("latitude", .double).notNull()
-                    t.column("longitude", .double).notNull()
-                    t.column("label", .text).notNull().defaults(to: "")
-                    t.column("color", .text).notNull().defaults(to: "red")
-                    t.column("priority", .text).notNull().defaults(to: "high")
-                }
-            }
+            db = try DatabasePool(path: databaseURL.path)
+            try Self.migrator.migrate(db)
         } catch {
             fatalError("Failed to initialize CellStore: \(error)")
         }
+    }
+
+    // MARK: - Schema upgrades
+
+    /// All schema changes, in order. The app database runs them at launch, and the copy of an
+    /// imported file runs them before its rows are copied, so a file from an older version
+    /// gets the same upgrade. GRDB stores the done migrations in the table `grdb_migrations`
+    /// of each file and runs only the missing ones.
+    ///
+    /// Never change a migration that was released: add a new one at the end.
+    nonisolated private static let migrator: DatabaseMigrator = {
+        var migrator = DatabaseMigrator()
+
+        // The tables of the first version. Databases from before the migrator already have them,
+        // so `ifNotExists` makes this a no-op for them. The visit times are DATETIME columns:
+        // that name is only a hint for SQLite, so they can hold the integers of the next migration.
+        migrator.registerMigration("createTables") { db in
+            try db.create(table: "visitedCell", ifNotExists: true) { t in
+                t.primaryKey("h3Index", .integer)
+                t.column("firstVisitedAt", .datetime).notNull()
+                t.column("lastVisitedAt", .datetime).notNull()
+                t.column("visitCount", .integer).notNull().defaults(to: 1)
+                t.column("visitedChildren", .integer).notNull().defaults(to: 0)
+                t.column("visitedLeaves", .integer).notNull().defaults(to: 0)
+            }
+            try db.create(table: "flag", ifNotExists: true) { t in
+                t.column("id", .text).primaryKey()
+                t.column("latitude", .double).notNull()
+                t.column("longitude", .double).notNull()
+                t.column("label", .text).notNull().defaults(to: "")
+                t.column("color", .text).notNull().defaults(to: "red")
+                t.column("priority", .text).notNull().defaults(to: "high")
+            }
+        }
+
+        // Converts the visit times from the GRDB text "yyyy-MM-dd HH:mm:ss.SSS" (UTC) to whole
+        // seconds since 1970. Only text values are converted: `strftime` reads a number as a
+        // Julian day, so it must not get a value that is already converted.
+        migrator.registerMigration("storeVisitTimesAsUnixSeconds") { db in
+            // A development build made this index on the text values. Without it, the update does not
+            // also rewrite the index; the next migration makes the index again.
+            try db.execute(sql: "DROP INDEX IF EXISTS visitedCell_resolution_lastVisitedAt")
+            try db.execute(sql: """
+                UPDATE visitedCell SET
+                    firstVisitedAt = CASE WHEN typeof(firstVisitedAt) = 'text'
+                        THEN CAST(strftime('%s', firstVisitedAt) AS INTEGER) ELSE firstVisitedAt END,
+                    lastVisitedAt = CASE WHEN typeof(lastVisitedAt) = 'text'
+                        THEN CAST(strftime('%s', lastVisitedAt) AS INTEGER) ELSE lastVisitedAt END
+                WHERE typeof(firstVisitedAt) = 'text' OR typeof(lastVisitedAt) = 'text'
+                """)
+        }
+
+        // For the queries on the cells of one resolution in visit order (the trail and the
+        // flash pattern of the selected cell). Without it, each query reads the full table.
+        // The index rows end with the rowid, which is h3Index, so the order by
+        // `lastVisitedAt, h3Index` comes directly from the index.
+        migrator.registerMigration("createResolutionLastVisitedAtIndex") { db in
+            try db.execute(sql: """
+                CREATE INDEX visitedCell_resolution_lastVisitedAt
+                ON visitedCell(\(resolutionSQL), lastVisitedAt)
+                """)
+        }
+
+        return migrator
+    }()
+
+    /// The value that the database stores for a visit time. It is the same as the encoding strategy
+    /// of `VisitedCell`, for raw SQL that compares with the stored visit times.
+    nonisolated private static func unixSeconds(of date: Date) -> Int64 {
+        Int64(floor(date.timeIntervalSince1970))
     }
 
     // MARK: - Public API
@@ -102,7 +158,10 @@ final class CellStore {
                     latitudeDegs: location.latitude,
                     longitudeDegs: location.longitude
                 )
-                let rowChanges = try Self.recordVisit(in: db, latLng: latLng, visitedAt: location.visitedAt, leafResolution: leafResolution)
+                // Whole seconds, the same as the stored times. Otherwise a fix in the same second as
+                // the stored last visit is "after" it, and writes the full parent chain for nothing.
+                let visitedAt = Date(timeIntervalSince1970: TimeInterval(Self.unixSeconds(of: location.visitedAt)))
+                let rowChanges = try Self.recordVisit(in: db, latLng: latLng, visitedAt: visitedAt, leafResolution: leafResolution)
                 insertedRowCount += rowChanges.insertedRowCount
                 updatedRowCount += rowChanges.updatedRowCount
                 // The leaf is the first cell of the chain, and a known leaf has known parents:
@@ -223,7 +282,9 @@ final class CellStore {
     }
 
     /// Replaces all visited cells and flags with the rows of the imported file.
-    /// The file must have the `visitedCell` and `flag` tables with all the columns of this app.
+    /// The file must have the `visitedCell` and `flag` tables. A file from an older app version first
+    /// gets the same migrations as the app database at launch (see `migrator`); after that, it must
+    /// have all the columns of this app.
     /// The rows are copied in one transaction: if the file is not valid, the current data stays.
     /// Returns the number of res-13 leaf cells in the imported database.
     /// Nonisolated, so a large import can run off the main thread.
@@ -237,6 +298,7 @@ final class CellStore {
             .appendingPathComponent("hexplorer-import-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: tempURL) }
         try FileManager.default.copyItem(at: sourceURL, to: tempURL)
+        try Self.upgradeImportedFile(at: tempURL)
 
         // ATTACH is not possible inside a transaction.
         try db.barrierWriteWithoutTransaction { db in
@@ -261,6 +323,23 @@ final class CellStore {
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM visitedCell WHERE \(Self.resolutionSQL) = ?",
                              arguments: [Self.maxResolution]) ?? 0
         }
+    }
+
+    /// Runs the migrations of the app database on the copy of an imported file.
+    /// It first checks that the file is a Hexplorer database. Otherwise the first migration would
+    /// make empty tables in any SQLite file, and the import would then delete all data.
+    nonisolated private static func upgradeImportedFile(at importFileURL: URL) throws {
+        let importQueue = try DatabaseQueue(path: importFileURL.path)
+        defer { try? importQueue.close() }
+        // This read also fails for a file that is not SQLite.
+        try importQueue.read { db in
+            for tableName in ["visitedCell", "flag"] {
+                guard try db.tableExists(tableName) else { throw DatabaseImportError.missingTable(tableName) }
+            }
+            // The newer version can have changed the schema in a way that this version does not know.
+            if try migrator.hasBeenSuperseded(db) { throw DatabaseImportError.madeByNewerAppVersion }
+        }
+        try migrator.migrate(importQueue)
     }
 
     /// Returns the column names of a table in an attached schema, or an empty set when the table does not exist.
@@ -353,7 +432,7 @@ final class CellStore {
                     LIMIT ?
                     """
                 let arguments: StatementArguments = [
-                    resolutionNumber, centerCell.lastVisitedAt, centerH3Index, count,
+                    resolutionNumber, Self.unixSeconds(of: centerCell.lastVisitedAt), centerH3Index, count,
                 ]
                 // The before query gives the nearest cell first, so reverse it into time order.
                 let cellsBefore = try VisitedCell.fetchAll(db, sql: beforeSQL, arguments: arguments).reversed()
