@@ -14,6 +14,21 @@ struct VisitedCell: Codable, FetchableRecord, PersistableRecord {
     var visitedLeaves: Int
 }
 
+/// The reason that a file cannot be imported as a Hexplorer database.
+enum DatabaseImportError: LocalizedError {
+    case missingTable(String)
+    case missingColumn(table: String, column: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingTable(let tableName):
+            "The file is not a Hexplorer database: the table \"\(tableName)\" is missing."
+        case .missingColumn(let tableName, let columnName):
+            "The file is not a Hexplorer database: the column \"\(columnName)\" of the table \"\(tableName)\" is missing."
+        }
+    }
+}
+
 final class CellStore {
     static let shared = CellStore()
 
@@ -39,12 +54,6 @@ final class CellStore {
                     t.column("visitCount", .integer).notNull().defaults(to: 1)
                     t.column("visitedChildren", .integer).notNull().defaults(to: 0)
                     t.column("visitedLeaves", .integer).notNull().defaults(to: 0)
-                }
-                if try db.columns(in: "visitedCell").map(\.name).contains("visitedChildren") == false {
-                    try db.alter(table: "visitedCell") { t in
-                        t.add(column: "visitedChildren", .integer).notNull().defaults(to: 0)
-                        t.add(column: "visitedLeaves", .integer).notNull().defaults(to: 0)
-                    }
                 }
                 try db.create(table: "flag", ifNotExists: true) { t in
                     t.column("id", .text).primaryKey()
@@ -214,14 +223,18 @@ final class CellStore {
     /// Creates a temporary copy of the database suitable for sharing.
     func exportDatabase() throws -> URL {
         let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("visited-export.sqlite")
+            .appendingPathComponent("hexplorer.sqlite")
         try? FileManager.default.removeItem(at: tempURL)
         _ = try db.backup(to: DatabaseQueue(path: tempURL.path))
         return tempURL
     }
 
-    /// Replaces the current database contents with the contents of the imported file.
-    func importDatabase(from sourceURL: URL) throws {
+    /// Replaces all visited cells and flags with the rows of the imported file.
+    /// The file must have the `visitedCell` and `flag` tables with all the columns of this app.
+    /// The rows are copied in one transaction: if the file is not valid, the current data stays.
+    /// Returns the number of res-13 leaf cells in the imported database.
+    @discardableResult
+    func importDatabase(from sourceURL: URL) throws -> Int {
         print("importing db")
         // Copy the file into the app's temp sandbox first. SQLite's C-level file
         // operations cannot use a security-scoped URL directly, even after
@@ -231,13 +244,60 @@ final class CellStore {
         defer { try? FileManager.default.removeItem(at: tempURL) }
         try FileManager.default.copyItem(at: sourceURL, to: tempURL)
 
-        let sourceDB = try DatabaseQueue(path: tempURL.path)
+        // ATTACH is not possible inside a transaction.
         try db.barrierWriteWithoutTransaction { db in
-            try db.execute(sql: "DELETE FROM visitedCell")
-            try db.execute(sql: "DELETE FROM flag")
+            try db.execute(sql: "ATTACH DATABASE ? AS importSource", arguments: [tempURL.path])
+            defer { try? db.execute(sql: "DETACH DATABASE importSource") }
+
+            // Check the source before anything is deleted. This also fails for a file that is not SQLite.
+            let importedTableNames = ["visitedCell", "flag"]
+            for tableName in importedTableNames {
+                try Self.checkImportSourceHasColumns(ofTable: tableName, db: db)
+            }
+
+            try db.inTransaction {
+                for tableName in importedTableNames {
+                    try Self.replaceRows(ofTable: tableName, db: db)
+                }
+                return .commit
+            }
         }
-        try sourceDB.backup(to: db)
         print("import db done")
+        return try db.read { db in
+            // The resolution of an H3 index is in bits 52–55.
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM visitedCell WHERE (h3Index >> 52) & 15 = ?",
+                             arguments: [Self.maxResolution]) ?? 0
+        }
+    }
+
+    /// Returns the column names of a table in an attached schema, or an empty set when the table does not exist.
+    private static func columnNames(ofTable tableName: String, inSchema schemaName: String, db: Database) throws -> Set<String> {
+        let columnRows = try Row.fetchAll(db, sql: "PRAGMA \(schemaName).table_info(\(tableName.quotedDatabaseIdentifier))")
+        return Set(columnRows.map { $0["name"] as String })
+    }
+
+    /// Throws when the table in the attached `importSource` schema is missing or lacks a column of the main schema.
+    private static func checkImportSourceHasColumns(ofTable tableName: String, db: Database) throws {
+        let sourceColumns = try columnNames(ofTable: tableName, inSchema: "importSource", db: db)
+        guard !sourceColumns.isEmpty else { throw DatabaseImportError.missingTable(tableName) }
+        let destinationColumns = try columnNames(ofTable: tableName, inSchema: "main", db: db)
+        if let missingColumn = destinationColumns.subtracting(sourceColumns).sorted().first {
+            throw DatabaseImportError.missingColumn(table: tableName, column: missingColumn)
+        }
+    }
+
+    /// Deletes all rows of a table in the main schema, then copies all rows of the same table
+    /// from the attached `importSource` schema. Only the columns of the main schema are copied.
+    private static func replaceRows(ofTable tableName: String, db: Database) throws {
+        let destinationColumnList = try columnNames(ofTable: tableName, inSchema: "main", db: db)
+            .map(\.quotedDatabaseIdentifier)
+            .joined(separator: ", ")
+        let quotedTableName = tableName.quotedDatabaseIdentifier
+        try db.execute(sql: "DELETE FROM main.\(quotedTableName)")
+        try db.execute(sql: """
+            INSERT INTO main.\(quotedTableName) (\(destinationColumnList))
+            SELECT \(destinationColumnList) FROM importSource.\(quotedTableName)
+            """)
     }
 
     func visitedCells(among ids: Set<UInt64>) -> [UInt64: VisitedCell] {

@@ -9,6 +9,11 @@ private enum ActivePanel: Equatable {
     case mapLayers
 }
 
+extension UTType {
+    /// A `.sqlite` file. iOS has no built-in type for it, so `Info.plist` declares it as an imported type.
+    static let sqliteDatabase = UTType(importedAs: "org.sqlite.sqlite3", conformingTo: .database)
+}
+
 /// The kind of file that the file importer opens.
 private enum FileImportKind {
     case database
@@ -16,23 +21,65 @@ private enum FileImportKind {
 
     var allowedContentTypes: [UTType] {
         switch self {
-        case .database: [UTType.database, .data]
+        case .database: [.sqliteDatabase]
         case .googleTimeline: [.json]
         }
     }
+}
+
+/// A destructive action that runs only after the user types "yes".
+private enum YesConfirmedAction: Identifiable {
+    case clearDatabase
+    case importDatabase(URL)
+
+    var id: String {
+        switch self {
+        case .clearDatabase: "clearDatabase"
+        case .importDatabase(let sourceURL): "importDatabase-\(sourceURL.absoluteString)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .clearDatabase: "Clear Database"
+        case .importDatabase: "Import Database"
+        }
+    }
+
+    var confirmButtonTitle: String {
+        switch self {
+        case .clearDatabase: "Clear"
+        case .importDatabase: "Import"
+        }
+    }
+
+    var warningMessage: String {
+        switch self {
+        case .clearDatabase:
+            "This deletes all visited cells and all flags. You cannot undo this. Type \"yes\" to confirm."
+        case .importDatabase(let sourceURL):
+            "This replaces all visited cells and all flags with the contents of \"\(sourceURL.lastPathComponent)\". You cannot undo this. Type \"yes\" to confirm."
+        }
+    }
+}
+
+/// The result of an import, shown to the user in an alert.
+private struct ImportResultMessage {
+    let title: String
+    let text: String
 }
 
 struct ContentView: View {
     @State private var mapView: MKMapView?
     @State private var showImportPicker = false
     @State private var fileImportKind: FileImportKind = .database
-    @State private var googleTimelineImportMessage: String?
+    @State private var importResultMessage: ImportResultMessage?
     @State private var showExportPicker = false
     @State private var exportDocument: DatabaseDocument?
     @State private var showGenerateConfirmation = false
     @State private var showGenerateFlagsConfirmation = false
-    @State private var showClearDatabaseConfirmation = false
-    @State private var clearDatabaseConfirmationInput = ""
+    @State private var pendingYesConfirmedAction: YesConfirmedAction?
+    @State private var yesConfirmationInput = ""
     @State private var activePanel: ActivePanel? = nil
     @State private var trackingToastIsShown = false
     @Environment(\.scenePhase) private var scenePhase
@@ -122,8 +169,7 @@ struct ContentView: View {
                             }
                             .disabled(googleTimelineImporter.isImporting)
                             Button(role: .destructive, action: {
-                                clearDatabaseConfirmationInput = ""
-                                showClearDatabaseConfirmation = true
+                                requestYesConfirmation(for: .clearDatabase)
                             }) {
                                 Label("Clear Database", systemImage: "trash")
                             }
@@ -303,40 +349,54 @@ struct ContentView: View {
             isPresented: $showExportPicker,
             document: exportDocument,
             contentType: .data,
-            defaultFilename: "visited.sqlite"
+            defaultFilename: "hexplorer.sqlite"
         ) { _ in
             exportDocument = nil
         }
         .fileImporter(
             isPresented: $showImportPicker,
-            allowedContentTypes: [UTType.database, .data],
+            allowedContentTypes: fileImportKind.allowedContentTypes,
             allowsMultipleSelection: false
         ) { result in
             switch fileImportKind {
-            case .database: importDatabase(result: result)
+            case .database:
+                guard let sourceURL = try? result.get().first else { return }
+                requestYesConfirmation(for: .importDatabase(sourceURL))
             case .googleTimeline: importGoogleTimeline(result: result)
             }
+        
         }
+        //generic import result message
         .alert(
-            "Google Timeline Import",
+            importResultMessage?.title ?? "",
             isPresented: Binding(
-                get: { googleTimelineImportMessage != nil },
-                set: { isPresented in if !isPresented { googleTimelineImportMessage = nil } }
+                get: { importResultMessage != nil },
+                set: { isPresented in if !isPresented { importResultMessage = nil } }
             )
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(googleTimelineImportMessage ?? "")
+            Text(importResultMessage?.text ?? "")
         }
-        .alert("Clear Database", isPresented: $showClearDatabaseConfirmation) {
-            TextField("Type yes", text: $clearDatabaseConfirmationInput)
+        //generic type-yes-to-continue dialogbox
+        .alert(
+            pendingYesConfirmedAction?.title ?? "",
+            isPresented: Binding(
+                get: { pendingYesConfirmedAction != nil },
+                set: { isPresented in if !isPresented { pendingYesConfirmedAction = nil } }
+            ),
+            presenting: pendingYesConfirmedAction
+        ) { confirmedAction in
+            TextField("Type yes", text: $yesConfirmationInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button("Clear", role: .destructive, action: clearDatabase)
-                .disabled(clearDatabaseConfirmationInput.trimmingCharacters(in: .whitespaces).lowercased() != "yes")
+            Button(confirmedAction.confirmButtonTitle, role: .destructive) {
+                runYesConfirmedAction(confirmedAction)
+            }
+            .disabled(yesConfirmationInput.trimmingCharacters(in: .whitespaces).lowercased() != "yes")
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This deletes all visited cells and all flags. You cannot undo this. Type \"yes\" to confirm.")
+        } message: { confirmedAction in
+            Text(confirmedAction.warningMessage)
         }
     }
 
@@ -361,8 +421,7 @@ struct ContentView: View {
                                               color: .white,
                                               restartsCurrentRun: restartsForNewSelection)
         } else {
-            let trailCellsInVisitOrder = CellStore.shared.cellsVisitedLast(
-                atResolution: selectedCell.currentZoomResolution, count: 5)
+            let trailCellsInVisitOrder = CellStore.shared.cellsVisitedLast(atResolution: selectedCell.currentZoomResolution, count: 5)
             CellFlasher.shared.repeatFlashing(cells: trailCellsInVisitOrder.map { H3Cell($0.h3Index) },
                                               color: .systemBlue)
         }
@@ -393,21 +452,44 @@ struct ContentView: View {
         }
     }
 
-    private func importDatabase(result: Result<[URL], Error>) {
+    private func requestYesConfirmation(for action: YesConfirmedAction) {
+        yesConfirmationInput = ""
+        pendingYesConfirmedAction = action
+    }
+
+    private func runYesConfirmedAction(_ confirmedAction: YesConfirmedAction) {
+        switch confirmedAction {
+        case .clearDatabase: clearDatabase()
+        case .importDatabase(let sourceURL): importDatabase(from: sourceURL)
+        }
+    }
+
+    private func importDatabase(from sourceURL: URL) {
+        guard sourceURL.startAccessingSecurityScopedResource() else {
+            importResultMessage = ImportResultMessage(
+                title: "Database Import",
+                text: "The import failed: the app cannot read \"\(sourceURL.lastPathComponent)\".")
+            return
+        }
+        defer { sourceURL.stopAccessingSecurityScopedResource() }
         do {
-            let urls = try result.get()
-            guard let url = urls.first else { return }
-            guard url.startAccessingSecurityScopedResource() else { return }
-            defer { url.stopAccessingSecurityScopedResource() }
-            try CellStore.shared.importDatabase(from: url)
+            let importedLeafCellCount = try CellStore.shared.importDatabase(from: sourceURL)
             FlagStore.shared.load()
-            if let mapView {
-                VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
-                mapView.syncFlagAnnotations()
-            }
+            importResultMessage = ImportResultMessage(
+                title: "Database Import",
+                text: "Imported \(importedLeafCellCount) visited cells and \(FlagStore.shared.flags.count) flags.")
         } catch {
             print("Failed to import database: \(error)")
+            importResultMessage = ImportResultMessage(
+                title: "Database Import",
+                text: "The import failed: \(error.localizedDescription)")
         }
+        selectedCell.clear()
+        if let mapView {
+            VisitedHexagonOverlays.shared.reloadHexagons(on: mapView)
+            mapView.syncFlagAnnotations()
+        }
+        updateRepeatedFlashing()
     }
 
     private func clearDatabase() {
@@ -432,10 +514,14 @@ struct ContentView: View {
             defer { url.stopAccessingSecurityScopedResource() }
             do {
                 let newLeafCellCount = try await googleTimelineImporter.importTimeline(from: url)
-                googleTimelineImportMessage = "Imported \(googleTimelineImporter.totalLocationCount) locations with \(newLeafCellCount) new cells."
+                importResultMessage = ImportResultMessage(
+                    title: "Google Timeline Import",
+                    text: "Imported \(googleTimelineImporter.totalLocationCount) locations with \(newLeafCellCount) new cells.")
             } catch {
                 print("Failed to import Google Timeline: \(error)")
-                googleTimelineImportMessage = "The import failed: \(error.localizedDescription)"
+                importResultMessage = ImportResultMessage(
+                    title: "Google Timeline Import",
+                    text: "The import failed: \(error.localizedDescription)")
             }
             if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
             updateRepeatedFlashing()
