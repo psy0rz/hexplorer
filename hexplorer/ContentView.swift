@@ -357,26 +357,13 @@ struct ContentView: View {
             }
         }
         // The result of an import, or the failure of a database action.
-        .alert(
-            resultMessage?.title ?? "",
-            isPresented: Binding(
-                get: { resultMessage != nil },
-                set: { isPresented in if !isPresented { resultMessage = nil } }
-            )
-        ) {
+        .alert(resultMessage?.title ?? "", item: $resultMessage) { _ in
             Button("OK", role: .cancel) {}
-        } message: {
-            Text(resultMessage?.text ?? "")
+        } message: { shownResultMessage in
+            Text(shownResultMessage.text)
         }
-        //generic type-yes-to-continue dialogbox
-        .alert(
-            pendingYesConfirmedAction?.title ?? "",
-            isPresented: Binding(
-                get: { pendingYesConfirmedAction != nil },
-                set: { isPresented in if !isPresented { pendingYesConfirmedAction = nil } }
-            ),
-            presenting: pendingYesConfirmedAction
-        ) { confirmedAction in
+        // The confirmation of a destructive action: the user must type "yes".
+        .alert(pendingYesConfirmedAction?.title ?? "", item: $pendingYesConfirmedAction) { confirmedAction in
             TextField("Type yes", text: $yesConfirmationInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

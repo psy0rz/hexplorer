@@ -44,16 +44,10 @@ struct FlagEditorPanel: View {
         .bottomPanelStyle()
         .contentShape(Rectangle())
         .onTapGesture {}   // prevent tap-through dismissing the underlying cell selection
-        .alert(
-            "Flag Not Saved",
-            isPresented: Binding(
-                get: { saveFailureText != nil },
-                set: { isPresented in if !isPresented { saveFailureText = nil } }
-            )
-        ) {
+        .alert("Flag Not Saved", item: $saveFailureText) { _ in
             Button("OK", role: .cancel) {}
-        } message: {
-            Text(saveFailureText ?? "")
+        } message: { shownFailureText in
+            Text(shownFailureText)
         }
     }
 

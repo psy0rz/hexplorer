@@ -85,16 +85,10 @@ struct CellInfoPanel: View {
         // A tap on the panel does nothing, the same as on the other panels: a tap that misses
         // a button must not close the panel. The close button closes it.
         .onTapGesture {}
-        .alert(
-            "Delete Failed",
-            isPresented: Binding(
-                get: { deleteFailureText != nil },
-                set: { isPresented in if !isPresented { deleteFailureText = nil } }
-            )
-        ) {
+        .alert("Delete Failed", item: $deleteFailureText) { _ in
             Button("OK", role: .cancel) {}
-        } message: {
-            Text(deleteFailureText ?? "")
+        } message: { shownFailureText in
+            Text(shownFailureText)
         }
     }
 
