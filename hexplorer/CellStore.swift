@@ -376,6 +376,11 @@ final class CellStore {
         }
     }
 
+    /// Returns the stored row of one cell, or nil when the cell is not visited.
+    func visitedCell(h3Index: UInt64) -> VisitedCell? {
+        visitedCells(among: [h3Index])[h3Index]
+    }
+
     /// Returns the `count` cells at the resolution that were last visited most recently. The list is in time order, oldest first.
     func cellsVisitedLast(atResolution resolution: Int, count: Int) -> [VisitedCell] {
         do {

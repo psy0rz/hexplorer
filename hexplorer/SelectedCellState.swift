@@ -35,40 +35,29 @@ final class SelectedCellState {
     /// Selects the cell at the coordinate, at the resolution of the current zoom.
     /// When that cell is already selected, it clears the selection.
     func toggleSelection(at coordinate: CLLocationCoordinate2D) {
-        guard let resolution = H3Cell.Resolution(rawValue: Int32(currentZoomResolution)) else { return }
-        let latLng = H3LatLng(latitudeDegs: coordinate.latitude, longitudeDegs: coordinate.longitude)
-        guard let tappedCell = try? latLng.cell(at: resolution) else { return }
-
+        guard let tappedCell = Self.cell(at: coordinate, resolution: currentZoomResolution) else { return }
         if selectedCellIndex == tappedCell.id {
             clear()
-        } else {
-            let tappedVisitedCell = CellStore.shared.visitedCells(among: [tappedCell.id])[tappedCell.id]
-            select(cell: tappedCell, visitedCell: tappedVisitedCell, coordinate: coordinate)
+            return
         }
-    }
-
-    func select(cell: H3Cell, visitedCell: VisitedCell?, coordinate: CLLocationCoordinate2D) {
         tappedCoordinate = coordinate
         // Snap the display resolution to the current zoom level on each new tap.
         selectedCellResolution = currentZoomResolution
-        applyCell(cell, visitedCell: visitedCell)
+        setSelectedCell(tappedCell)
     }
 
-    /// Re-resolves the tapped coordinate at a new resolution and updates state.
+    /// Selects the cell at the tapped coordinate at another resolution.
     func reselect(at resolution: Int) {
-        guard let tappedCoordinate else { return }
-        guard let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return }
-        let latLng = H3LatLng(latitudeDegs: tappedCoordinate.latitude, longitudeDegs: tappedCoordinate.longitude)
-        guard let cell = try? latLng.cell(at: cellResolution) else { return }
-        let reselectedVisitedCell = CellStore.shared.visitedCells(among: [cell.id])[cell.id]
+        guard let tappedCoordinate,
+              let cell = Self.cell(at: tappedCoordinate, resolution: resolution) else { return }
         selectedCellResolution = resolution
-        applyCell(cell, visitedCell: reselectedVisitedCell)
+        setSelectedCell(cell)
     }
 
     /// Reads the stored visit data of the selected cell again, for example after new visits.
     func reloadSelectedVisitedCell() {
         guard let selectedCellIndex else { return }
-        selectedVisitedCell = CellStore.shared.visitedCells(among: [selectedCellIndex])[selectedCellIndex]
+        selectedVisitedCell = CellStore.shared.visitedCell(h3Index: selectedCellIndex)
     }
 
     func clear() {
@@ -78,10 +67,19 @@ final class SelectedCellState {
         tappedCoordinate = nil
     }
 
-    private func applyCell(_ cell: H3Cell, visitedCell: VisitedCell?) {
+    /// Sets the cell, its stored visit data and its boundary. The tapped coordinate and the
+    /// resolution are set by the caller.
+    private func setSelectedCell(_ cell: H3Cell) {
         selectedCellIndex = cell.id
-        selectedVisitedCell = visitedCell
+        selectedVisitedCell = CellStore.shared.visitedCell(h3Index: cell.id)
         selectedCellBoundary = (try? cell.boundary.map { $0.coordinates }) ?? []
+    }
+
+    /// The H3 cell that contains the coordinate at the resolution, or nil for an invalid resolution.
+    private static func cell(at coordinate: CLLocationCoordinate2D, resolution: Int) -> H3Cell? {
+        guard let cellResolution = H3Cell.Resolution(rawValue: Int32(resolution)) else { return nil }
+        let latLng = H3LatLng(latitudeDegs: coordinate.latitude, longitudeDegs: coordinate.longitude)
+        return try? latLng.cell(at: cellResolution)
     }
 }
 
