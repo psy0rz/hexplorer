@@ -32,11 +32,6 @@ struct HexagonHighlightView: View {
             }
 
             if screenPts.count >= 3 {
-                // Fill tint.
-//                HexPolygon(points: screenPts)
-//                    .fill(Color.yellow.opacity(0.20))
-                
-
                 // Stroke with stacked shadows for the glow effect.
                 HexPolygon(points: screenPts)
                     .stroke(Color.yellow.opacity(0.95), lineWidth: 2.5)

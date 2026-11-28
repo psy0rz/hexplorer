@@ -61,7 +61,6 @@ struct FlagEditorPanel: View {
                     .background(Color(color.uiColor), in: Circle())
             }
             .font(.headline)
-//                .foregroundStyle(Color(existingFlag?.color.uiColor ?? FlagColor.red.uiColor))
             Spacer()
             Button { onCancel?() } label: {
                 Image(systemName: "xmark.circle.fill")

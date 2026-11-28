@@ -29,12 +29,8 @@ final class LocationTracker {
     private(set) var isTracking = false
     private(set) var flushCount = 0
 
-    /// When the current tracking session started, or nil when not tracking.
-    private(set) var trackingStartDate: Date?
     /// The number of res-13 cells in this tracking session that were not visited before.
     private(set) var sessionNewCellCount = 0
-    /// The new res-13 cells of the last flush, for the flash on the map.
-    private(set) var lastFlushNewLeafCellIDs: [UInt64] = []
 
     /// Set from the scene phase. Changes the flush interval, and flushes the buffer
     /// when the app becomes active or stops being active.
@@ -65,10 +61,8 @@ final class LocationTracker {
         backgroundSession = CLBackgroundActivitySession()
         isTracking = true
         trackingWasActive = true
-        let newTrackingStartDate = Date()
-        trackingStartDate = newTrackingStartDate
         sessionNewCellCount = 0
-        TrackingLiveActivityController.shared.start(trackingStartDate: newTrackingStartDate)
+        TrackingLiveActivityController.shared.start(trackingStartDate: Date())
         
         scheduleFlushTimer()
 
@@ -127,7 +121,6 @@ final class LocationTracker {
         backgroundSession = nil
 
         lastCellID = 0
-        trackingStartDate = nil
         TrackingLiveActivityController.shared.end(newCellCount: sessionNewCellCount)
     }
 
@@ -153,10 +146,10 @@ final class LocationTracker {
             (latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude, visitedAt: $0.timestamp)
         }
         do {
-            lastFlushNewLeafCellIDs = try CellStore.shared.recordVisits(locations: visits)
-            sessionNewCellCount += lastFlushNewLeafCellIDs.count
+            let newLeafCellIDs = try CellStore.shared.recordVisits(locations: visits)
+            sessionNewCellCount += newLeafCellIDs.count
             // Update the Live Activity only when the count changed, to keep the updates few.
-            if !lastFlushNewLeafCellIDs.isEmpty {
+            if !newLeafCellIDs.isEmpty {
                 TrackingLiveActivityController.shared.update(newCellCount: sessionNewCellCount)
             }
             flushCount += 1

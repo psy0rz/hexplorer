@@ -13,13 +13,9 @@ final class SelectedCellState {
     /// The visited-cell data for the selected cell (may be nil for unvisited cells).
     var selectedCellInfo: VisitedCell? = nil
 
-    /// The H3 resolution of the selected cell. Updated to match zoom on new taps; user can override with stepper.
-    var selectedCellResolution: Int = {
-        let stored = UserDefaults.standard.integer(forKey: "selectedResolution")
-        return stored == 0 ? 12 : stored
-    }() {
-        didSet { UserDefaults.standard.set(selectedCellResolution, forKey: "selectedResolution") }
-    }
+    /// The H3 resolution of the selected cell. Each new tap sets it to the resolution of the zoom;
+    /// the stepper in the cell panel changes it.
+    var selectedCellResolution = 12
 
     /// The resolution derived from the current map zoom scale. Updated as the map scrolls/zooms.
     var currentZoomResolution: Int = 12
@@ -80,7 +76,6 @@ final class SelectedCellState {
         selectedCellInfo = nil
         selectedCellBoundary = []
         tappedCoordinate = nil
-        // selectedCellResolution is intentionally preserved for the next tap
     }
 
     private func applyCell(_ cell: H3Cell, info: VisitedCell?) {

@@ -1,5 +1,4 @@
 import Foundation
-import MapKit
 import GRDB
 import SwiftyH3
 
@@ -207,33 +206,6 @@ final class CellStore {
             )
             for visitedLeafID in visitedLeafIDs {
                 try Self.deleteLeaf(H3Cell(visitedLeafID), in: db)
-            }
-        }
-    }
-
-    /// Deletes all res-13 leaf cells within the visible region, then walks each
-    /// leaf's parent chain: decrements visitedChildren/visitedLeaves and deletes
-    /// the ancestor row as soon as visitedChildren reaches 0.
-    func deleteVisible(in region: MKCoordinateRegion) throws {
-        let lat  = region.center.latitude
-        let lng  = region.center.longitude
-        let dLat = region.span.latitudeDelta  / 2
-        let dLng = region.span.longitudeDelta / 2
-
-        // 1. Find all res-13 leaf cells in the visible area.
-        let polygon = H3Polygon([
-            H3LatLng(latitudeDegs: lat + dLat, longitudeDegs: lng - dLng),
-            H3LatLng(latitudeDegs: lat + dLat, longitudeDegs: lng + dLng),
-            H3LatLng(latitudeDegs: lat - dLat, longitudeDegs: lng + dLng),
-            H3LatLng(latitudeDegs: lat - dLat, longitudeDegs: lng - dLng),
-        ])
-        guard let leafResolution = H3Cell.Resolution(rawValue: Int32(Self.maxResolution)),
-              let leafCells = try? polygon.cells(at: leafResolution),
-              !leafCells.isEmpty else { return }
-
-        try db.write { db in
-            for leafCell in leafCells {
-                try Self.deleteLeaf(leafCell, in: db)
             }
         }
     }

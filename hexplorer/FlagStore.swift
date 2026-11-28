@@ -100,16 +100,6 @@ struct MapFlag: Codable, Identifiable, Equatable, FetchableRecord, PersistableRe
         self.color = color
         self.priority = priority
     }
-
-    // GRDB column mapping
-    enum Columns {
-        static let id       = Column(CodingKeys.id)
-        static let latitude = Column(CodingKeys.latitude)
-        static let longitude = Column(CodingKeys.longitude)
-        static let label    = Column(CodingKeys.label)
-        static let color    = Column(CodingKeys.color)
-        static let priority = Column(CodingKeys.priority)
-    }
 }
 
 // MARK: - Store
@@ -152,18 +142,6 @@ final class FlagStore {
             flags.removeAll { $0.id == id }
         } catch {
             print("FlagStore removeFlag error: \(error)")
-        }
-    }
-
-    func removeFlag(at offsets: IndexSet) {
-        let toRemove = offsets.map { flags[$0] }
-        do {
-            try db.write { db in
-                for flag in toRemove { try MapFlag.deleteOne(db, key: flag.id) }
-            }
-            flags.remove(atOffsets: offsets)
-        } catch {
-            print("FlagStore removeFlag(at:) error: \(error)")
         }
     }
 

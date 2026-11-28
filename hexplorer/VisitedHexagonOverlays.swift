@@ -47,7 +47,6 @@ enum CellDensity {
 /// own fill and stroke, on top of one dark halo overlay for all cells. The halo keeps the
 /// light outlines visible on light map backgrounds. MapKit draws the overlays and moves them
 /// with the map; this class only replaces the overlays whose cells changed.
-@Observable
 final class VisitedHexagonOverlays {
     static let shared = VisitedHexagonOverlays()
 
@@ -78,10 +77,10 @@ final class VisitedHexagonOverlays {
 
     // The cells are loaded for an area larger than the viewport, so that a pan
     // does not query H3 and the database again.
-    @ObservationIgnored private var loadedMapRect = MKMapRect.null
-    @ObservationIgnored private var loadedResolution: H3Cell.Resolution?
+    private var loadedMapRect = MKMapRect.null
+    private var loadedResolution: H3Cell.Resolution?
 
-    @ObservationIgnored private var contentByLayer: [OverlayLayer: LayerContent] = [:]
+    private var contentByLayer: [OverlayLayer: LayerContent] = [:]
 
     private init() {}
 
