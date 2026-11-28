@@ -312,7 +312,7 @@ struct ContentView: View {
         .onChange(of: mapLayerSettings.showsSatelliteLabels)  { applyMapLayerSettings() }
         .onChange(of: mapLayerSettings.showsPointsOfInterest) { applyMapLayerSettings() }
         .onChange(of: filterState.mode)                       { reloadHexagonOverlays() }
-        .onChange(of: filterState.thresholdStopIndices)       { reloadHexagonOverlays() }
+        .onChange(of: filterState.thumbStopIndicesByMode)     { reloadHexagonOverlays() }
         .fileExporter(
             isPresented: $showExportPicker,
             document: exportDocument,

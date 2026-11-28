@@ -33,112 +33,67 @@ enum FilterMode: String, CaseIterable, Identifiable {
         case .discovered: "Colors cells by when you visited them for the first time."
         }
     }
-}
 
-/// The filter settings. Each mode has a list of stops for its slider, and two indices into that
-/// list: the two thumbs, which are the borders between partial, dense and full.
-/// The slider keeps the lower index below the upper index.
-///
-/// All settings are stored in UserDefaults. A slider position is stored as the label of its stop,
-/// not as the index, so a stored setting stays correct when a stop list changes; an unknown
-/// label falls back to the default.
-@Observable
-final class FilterState {
-    static let shared = FilterState()
+    // MARK: - Slider
 
-    var mode = FilterMode(rawValue: UserDefaults.standard.string(forKey: "filter.mode") ?? "") ?? .time {
-        didSet { UserDefaults.standard.set(mode.rawValue, forKey: "filter.mode") }
-    }
-
-    // Time: visited at most `veryRecent` ago → full, at most `recent` ago → dense, older → partial.
-    var veryRecentAgeStopIndex = FilterState.storedStopIndex(forKey: "filter.time.veryRecentAge", in: FilterState.ageStops, defaultLabel: DefaultStopLabel.veryRecentAge) {
-        didSet { Self.storeStop(at: veryRecentAgeStopIndex, in: Self.ageStops, forKey: "filter.time.veryRecentAge") }
-    }
-    var recentAgeStopIndex = FilterState.storedStopIndex(forKey: "filter.time.recentAge", in: FilterState.ageStops, defaultLabel: DefaultStopLabel.recentAge) {
-        didSet { Self.storeStop(at: recentAgeStopIndex, in: Self.ageStops, forKey: "filter.time.recentAge") }
-    }
-
-    // Coverage: an exploration score of at least `full` → full, at least `dense` → dense, less → partial.
-    var denseCoverageStopIndex = FilterState.storedStopIndex(forKey: "filter.coverage.dense", in: FilterState.coverageStops, defaultLabel: DefaultStopLabel.denseCoverage) {
-        didSet { Self.storeStop(at: denseCoverageStopIndex, in: Self.coverageStops, forKey: "filter.coverage.dense") }
-    }
-    var fullCoverageStopIndex = FilterState.storedStopIndex(forKey: "filter.coverage.full", in: FilterState.coverageStops, defaultLabel: DefaultStopLabel.fullCoverage) {
-        didSet { Self.storeStop(at: fullCoverageStopIndex, in: Self.coverageStops, forKey: "filter.coverage.full") }
-    }
-
-    // Visits: at least `full` visits → full, at least `dense` visits → dense, fewer → partial.
-    var denseVisitCountStopIndex = FilterState.storedStopIndex(forKey: "filter.visits.dense", in: FilterState.visitCountStops, defaultLabel: DefaultStopLabel.denseVisitCount) {
-        didSet { Self.storeStop(at: denseVisitCountStopIndex, in: Self.visitCountStops, forKey: "filter.visits.dense") }
-    }
-    var fullVisitCountStopIndex = FilterState.storedStopIndex(forKey: "filter.visits.full", in: FilterState.visitCountStops, defaultLabel: DefaultStopLabel.fullVisitCount) {
-        didSet { Self.storeStop(at: fullVisitCountStopIndex, in: Self.visitCountStops, forKey: "filter.visits.full") }
-    }
-
-    // Discovered: first visited at most `newly` ago → full, at most `recently` ago → dense, older → partial.
-    var newlyDiscoveredAgeStopIndex = FilterState.storedStopIndex(forKey: "filter.discovered.newlyAge", in: FilterState.ageStops, defaultLabel: DefaultStopLabel.newlyDiscoveredAge) {
-        didSet { Self.storeStop(at: newlyDiscoveredAgeStopIndex, in: Self.ageStops, forKey: "filter.discovered.newlyAge") }
-    }
-    var recentlyDiscoveredAgeStopIndex = FilterState.storedStopIndex(forKey: "filter.discovered.recentlyAge", in: FilterState.ageStops, defaultLabel: DefaultStopLabel.recentlyDiscoveredAge) {
-        didSet { Self.storeStop(at: recentlyDiscoveredAgeStopIndex, in: Self.ageStops, forKey: "filter.discovered.recentlyAge") }
-    }
-
-    /// All slider positions together; the map reloads when one of them changes.
-    var thresholdStopIndices: [Int] {
-        [veryRecentAgeStopIndex, recentAgeStopIndex,
-         denseCoverageStopIndex, fullCoverageStopIndex,
-         denseVisitCountStopIndex, fullVisitCountStopIndex,
-         newlyDiscoveredAgeStopIndex, recentlyDiscoveredAgeStopIndex]
-    }
-
-    private init() {}
-
-    // MARK: - Defaults
-
-    /// The default slider positions, as stop labels.
-    private enum DefaultStopLabel {
-        static let veryRecentAge = "1 d"
-        static let recentAge = "1 wk"
-        static let denseCoverage = "0.50"
-        static let fullCoverage = "0.70"
-        static let denseVisitCount = "2"
-        static let fullVisitCount = "5"
-        static let newlyDiscoveredAge = "1 wk"
-        static let recentlyDiscoveredAge = "1 mo"
-    }
-
-    /// Sets the two slider positions of the active mode back to their defaults.
-    /// The other modes keep their positions.
-    func resetActiveModeToDefaults() {
-        switch mode {
-        case .time:
-            veryRecentAgeStopIndex = Self.stopIndex(label: DefaultStopLabel.veryRecentAge, in: Self.ageStops)
-            recentAgeStopIndex = Self.stopIndex(label: DefaultStopLabel.recentAge, in: Self.ageStops)
-        case .coverage:
-            denseCoverageStopIndex = Self.stopIndex(label: DefaultStopLabel.denseCoverage, in: Self.coverageStops)
-            fullCoverageStopIndex = Self.stopIndex(label: DefaultStopLabel.fullCoverage, in: Self.coverageStops)
-        case .visits:
-            denseVisitCountStopIndex = Self.stopIndex(label: DefaultStopLabel.denseVisitCount, in: Self.visitCountStops)
-            fullVisitCountStopIndex = Self.stopIndex(label: DefaultStopLabel.fullVisitCount, in: Self.visitCountStops)
-        case .discovered:
-            newlyDiscoveredAgeStopIndex = Self.stopIndex(label: DefaultStopLabel.newlyDiscoveredAge, in: Self.ageStops)
-            recentlyDiscoveredAgeStopIndex = Self.stopIndex(label: DefaultStopLabel.recentlyDiscoveredAge, in: Self.ageStops)
+    /// The selectable values of the slider of this mode, from low to high.
+    var stops: [FilterStop] {
+        switch self {
+        case .time, .discovered: FilterStop.ageStops
+        case .coverage:          FilterStop.coverageStops
+        case .visits:            FilterStop.visitCountStops
         }
     }
 
-    private static func stopIndex(label: String, in stops: [FilterStop]) -> Int {
-        stops.firstIndex { $0.label == label } ?? 0
+    /// True for ages, where a lower value is denser: the lower thumb is the border between full
+    /// and dense, the upper thumb the border between dense and partial.
+    /// False for amounts, where a higher value is denser: the lower thumb is the border between
+    /// partial and dense, the upper thumb the border between dense and full.
+    var lowerValueIsDenser: Bool {
+        switch self {
+        case .time, .discovered: true
+        case .coverage, .visits: false
+        }
     }
 
-    // MARK: - Stops
-
-    /// One selectable value on a filter slider.
-    struct FilterStop {
-        let value: Double
-        let label: String
+    /// The default positions of the two thumbs, as stop labels.
+    /// - Time: visited at most 1 d ago → full, at most 1 wk ago → dense, older → partial.
+    /// - Coverage: a score of at least 0.70 → full, at least 0.50 → dense, less → partial.
+    /// - Visits: at least 5 visits → full, at least 2 visits → dense, fewer → partial.
+    /// - Discovered: first visited at most 1 wk ago → full, at most 1 mo ago → dense, older → partial.
+    fileprivate var defaultThumbStopLabels: (lower: String, upper: String) {
+        switch self {
+        case .time:       ("1 d", "1 wk")
+        case .coverage:   ("0.50", "0.70")
+        case .visits:     ("2", "5")
+        case .discovered: ("1 wk", "1 mo")
+        }
     }
+
+    /// The UserDefaults keys of the two thumb positions.
+    fileprivate var thumbStopUserDefaultsKeys: (lower: String, upper: String) {
+        switch self {
+        case .time:       ("filter.time.veryRecentAge", "filter.time.recentAge")
+        case .coverage:   ("filter.coverage.dense", "filter.coverage.full")
+        case .visits:     ("filter.visits.dense", "filter.visits.full")
+        case .discovered: ("filter.discovered.newlyAge", "filter.discovered.recentlyAge")
+        }
+    }
+
+    fileprivate var defaultThumbStopIndices: ThumbStopIndices {
+        let defaultLabels = defaultThumbStopLabels
+        return ThumbStopIndices(lower: stops.index(ofLabel: defaultLabels.lower) ?? 0,
+                                upper: stops.index(ofLabel: defaultLabels.upper) ?? stops.count - 1)
+    }
+}
+
+/// One selectable value on a filter slider.
+struct FilterStop {
+    let value: Double
+    let label: String
 
     /// Ages in seconds: fine steps for recent ages, coarse steps for old ages.
-    static let ageStops: [FilterStop] = {
+    fileprivate static let ageStops: [FilterStop] = {
         let hour: Double = 3600
         let day = 24 * hour
         return [
@@ -163,23 +118,86 @@ final class FilterState {
     }()
 
     /// Exploration scores: fine steps from 0.5 (one route through the cell) to 0.8, where most cells are.
-    static let coverageStops: [FilterStop] = [0.10, 0.20, 0.30, 0.40, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.90, 1.00]
+    fileprivate static let coverageStops: [FilterStop] = [0.10, 0.20, 0.30, 0.40, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.90, 1.00]
         .map { FilterStop(value: $0, label: String(format: "%.2f", $0)) }
 
     /// Visit counts: fine steps for few visits, coarse steps for many.
-    static let visitCountStops: [FilterStop] = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 50, 100]
+    fileprivate static let visitCountStops: [FilterStop] = [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 50, 100]
         .map { FilterStop(value: $0, label: "\(Int($0))") }
+}
+
+private extension Array where Element == FilterStop {
+    func index(ofLabel label: String?) -> Int? {
+        firstIndex { $0.label == label }
+    }
+}
+
+/// The positions of the two thumbs of a filter slider, as indices into the stops of the mode.
+/// The slider keeps `lower` below `upper`.
+struct ThumbStopIndices: Equatable {
+    var lower: Int
+    var upper: Int
+}
+
+/// The filter settings: the active mode, and the positions of the two thumbs of each mode.
+/// The thumbs are the borders between partial, dense and full (see `FilterMode.lowerValueIsDenser`).
+///
+/// All settings are stored in UserDefaults. A thumb position is stored as the label of its stop,
+/// not as the index, so a stored setting stays correct when a stop list changes; an unknown
+/// label falls back to the default.
+@Observable
+final class FilterState {
+    static let shared = FilterState()
+
+    var mode = FilterMode(rawValue: UserDefaults.standard.string(forKey: "filter.mode") ?? "") ?? .time {
+        didSet { UserDefaults.standard.set(mode.rawValue, forKey: "filter.mode") }
+    }
+
+    /// The thumb positions of all modes. It always has an entry for each mode.
+    /// The map reloads when it changes.
+    private(set) var thumbStopIndicesByMode: [FilterMode: ThumbStopIndices] = Dictionary(
+        uniqueKeysWithValues: FilterMode.allCases.map { mode in (mode, FilterState.storedThumbStopIndices(of: mode)) }
+    ) {
+        didSet {
+            for mode in FilterMode.allCases where thumbStopIndicesByMode[mode] != oldValue[mode] {
+                Self.storeThumbStopIndices(thumbStopIndices(of: mode), of: mode)
+            }
+        }
+    }
+
+    /// The thumb positions of the active mode, for the slider in the filter panel.
+    var activeThumbStopIndices: ThumbStopIndices {
+        get { thumbStopIndices(of: mode) }
+        set { thumbStopIndicesByMode[mode] = newValue }
+    }
+
+    private init() {}
+
+    func thumbStopIndices(of mode: FilterMode) -> ThumbStopIndices {
+        thumbStopIndicesByMode[mode] ?? mode.defaultThumbStopIndices
+    }
+
+    /// Sets the two thumbs of the active mode back to their defaults. The other modes keep their positions.
+    func resetActiveModeToDefaults() {
+        thumbStopIndicesByMode[mode] = mode.defaultThumbStopIndices
+    }
 
     // MARK: - Storage
 
-    /// Reads the stored stop label for the key; falls back to the default label if nothing is stored
-    /// or the label is no longer in the list.
-    private static func storedStopIndex(forKey key: String, in stops: [FilterStop], defaultLabel: String) -> Int {
-        let storedLabel = UserDefaults.standard.string(forKey: key)
-        return stops.firstIndex { $0.label == storedLabel } ?? stopIndex(label: defaultLabel, in: stops)
+    /// Reads the stored stop labels of the mode; a label that is not stored, or that is no longer
+    /// in the stop list, falls back to the default.
+    private static func storedThumbStopIndices(of mode: FilterMode) -> ThumbStopIndices {
+        let userDefaultsKeys = mode.thumbStopUserDefaultsKeys
+        let defaultIndices = mode.defaultThumbStopIndices
+        return ThumbStopIndices(
+            lower: mode.stops.index(ofLabel: UserDefaults.standard.string(forKey: userDefaultsKeys.lower)) ?? defaultIndices.lower,
+            upper: mode.stops.index(ofLabel: UserDefaults.standard.string(forKey: userDefaultsKeys.upper)) ?? defaultIndices.upper
+        )
     }
 
-    private static func storeStop(at stopIndex: Int, in stops: [FilterStop], forKey key: String) {
-        UserDefaults.standard.set(stops[stopIndex].label, forKey: key)
+    private static func storeThumbStopIndices(_ thumbStopIndices: ThumbStopIndices, of mode: FilterMode) {
+        let userDefaultsKeys = mode.thumbStopUserDefaultsKeys
+        UserDefaults.standard.set(mode.stops[thumbStopIndices.lower].label, forKey: userDefaultsKeys.lower)
+        UserDefaults.standard.set(mode.stops[thumbStopIndices.upper].label, forKey: userDefaultsKeys.upper)
     }
 }

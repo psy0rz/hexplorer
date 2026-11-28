@@ -43,46 +43,17 @@ struct FilterOptionsPanel: View {
         .padding(.bottom, 16)
     }
 
-    /// One slider for each mode. The two thumbs are the borders between partial, dense and full.
+    /// The slider of the active mode. The two thumbs are the borders between partial, dense and full.
     /// For ages a lower value is denser, so the segments run full → partial; for amounts
     /// a higher value is denser, so they run partial → full.
-    @ViewBuilder
     private var modeControls: some View {
-        switch filter.mode {
-        case .time:
-            stopSlider(stops: FilterState.ageStops,
-                       lowerStopIndex: $filter.veryRecentAgeStopIndex,
-                       upperStopIndex: $filter.recentAgeStopIndex,
-                       lowerValueIsDenser: true)
-        case .coverage:
-            stopSlider(stops: FilterState.coverageStops,
-                       lowerStopIndex: $filter.denseCoverageStopIndex,
-                       upperStopIndex: $filter.fullCoverageStopIndex,
-                       lowerValueIsDenser: false)
-        case .visits:
-            stopSlider(stops: FilterState.visitCountStops,
-                       lowerStopIndex: $filter.denseVisitCountStopIndex,
-                       upperStopIndex: $filter.fullVisitCountStopIndex,
-                       lowerValueIsDenser: false)
-        case .discovered:
-            stopSlider(stops: FilterState.ageStops,
-                       lowerStopIndex: $filter.newlyDiscoveredAgeStopIndex,
-                       upperStopIndex: $filter.recentlyDiscoveredAgeStopIndex,
-                       lowerValueIsDenser: true)
-        }
-    }
-
-    private func stopSlider(
-        stops: [FilterState.FilterStop],
-        lowerStopIndex: Binding<Int>,
-        upperStopIndex: Binding<Int>,
-        lowerValueIsDenser: Bool
-    ) -> some View {
         let colors = OverlayColors.shared
         let partialSegmentColor = Color.secondary.opacity(0.3)
+        let stops = filter.mode.stops
+        let lowerValueIsDenser = filter.mode.lowerValueIsDenser
         return TwoThumbStopSlider(
-            lowerStopIndex: lowerStopIndex,
-            upperStopIndex: upperStopIndex,
+            lowerStopIndex: $filter.activeThumbStopIndices.lower,
+            upperStopIndex: $filter.activeThumbStopIndices.upper,
             stopCount: stops.count,
             stopLabel: { stops[$0].label },
             lowerSegmentColor: lowerValueIsDenser ? colors.full : partialSegmentColor,

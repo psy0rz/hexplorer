@@ -209,48 +209,31 @@ final class VisitedHexagonOverlays {
     }
 
     /// Returns the density layer of a visited cell (`partial`, `dense` or `full`, never `halo`),
-    /// from the filter mode and the slider positions in `FilterState`.
+    /// from the filter mode and the thumb positions in `FilterState`.
     private static func densityLayer(for visitedCell: VisitedCell, resolution: H3Cell.Resolution) -> OverlayLayer {
         let filter = FilterState.shared
-        switch filter.mode {
-        case .time:
-            return densityLayer(
-                forAge: Date().timeIntervalSince(visitedCell.lastVisitedAt),
-                fullMaxAge: FilterState.ageStops[filter.veryRecentAgeStopIndex].value,
-                denseMaxAge: FilterState.ageStops[filter.recentAgeStopIndex].value
-            )
-        case .discovered:
-            return densityLayer(
-                forAge: Date().timeIntervalSince(visitedCell.firstVisitedAt),
-                fullMaxAge: FilterState.ageStops[filter.newlyDiscoveredAgeStopIndex].value,
-                denseMaxAge: FilterState.ageStops[filter.recentlyDiscoveredAgeStopIndex].value
-            )
-        case .coverage:
-            return densityLayer(
-                forAmount: explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: resolution),
-                denseMinimum: FilterState.coverageStops[filter.denseCoverageStopIndex].value,
-                fullMinimum: FilterState.coverageStops[filter.fullCoverageStopIndex].value
-            )
-        case .visits:
-            return densityLayer(
-                forAmount: Double(visitedCell.visitCount),
-                denseMinimum: FilterState.visitCountStops[filter.denseVisitCountStopIndex].value,
-                fullMinimum: FilterState.visitCountStops[filter.fullVisitCountStopIndex].value
-            )
+        let mode = filter.mode
+        let thumbStopIndices = filter.thumbStopIndices(of: mode)
+        let lowerThumbValue = mode.stops[thumbStopIndices.lower].value
+        let upperThumbValue = mode.stops[thumbStopIndices.upper].value
+
+        // The value of the cell that the mode compares with the thumbs, in the unit of the stops.
+        let cellValue: Double = switch mode {
+        case .time:       Date().timeIntervalSince(visitedCell.lastVisitedAt)
+        case .discovered: Date().timeIntervalSince(visitedCell.firstVisitedAt)
+        case .coverage:   explorationScore(visitedLeaves: visitedCell.visitedLeaves, resolution: resolution)
+        case .visits:     Double(visitedCell.visitCount)
         }
-    }
 
-    /// For ages: younger is denser.
-    private static func densityLayer(forAge age: TimeInterval, fullMaxAge: TimeInterval, denseMaxAge: TimeInterval) -> OverlayLayer {
-        if age <= fullMaxAge { return .full }
-        if age <= denseMaxAge { return .dense }
-        return .partial
-    }
-
-    /// For amounts such as the exploration score or the visit count: more is denser.
-    private static func densityLayer(forAmount amount: Double, denseMinimum: Double, fullMinimum: Double) -> OverlayLayer {
-        if amount >= fullMinimum { return .full }
-        if amount >= denseMinimum { return .dense }
+        if mode.lowerValueIsDenser {
+            // Ages: younger is denser.
+            if cellValue <= lowerThumbValue { return .full }
+            if cellValue <= upperThumbValue { return .dense }
+        } else {
+            // Amounts, such as the exploration score or the visit count: more is denser.
+            if cellValue >= upperThumbValue { return .full }
+            if cellValue >= lowerThumbValue { return .dense }
+        }
         return .partial
     }
 
