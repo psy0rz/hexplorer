@@ -64,9 +64,17 @@ struct ContentView: View {
     @State private var activePanel: ActivePanel? = nil
     @State private var trackingToastIsShown = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
 
     /// The icon frame of the round buttons at the bottom, so all three buttons have the same size.
     private static let bottomButtonIconSize: CGFloat = 22
+
+    /// The icon color of the display mode button and the menu button. The app tint color, the same as
+    /// the icons of the map controls in MapView, but white in dark mode: there the tint color is too
+    /// dark on the dark glass.
+    private var bottomButtonIconStyle: AnyShapeStyle {
+        colorScheme == .dark ? AnyShapeStyle(.white) : AnyShapeStyle(.black)
+    }
 
     private var tracker = LocationTracker.shared
     private var selectedCell = SelectedCellState.shared
@@ -232,8 +240,7 @@ struct ContentView: View {
                             // Same size for each icon, so the button does not change width with the mode.
                             .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
                             .padding()
-                            // The app tint color, the same as the icons of the map controls in MapView.
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(bottomButtonIconStyle)
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .accessibilityLabel("Display mode: \(filterState.mode.rawValue)")
@@ -270,8 +277,7 @@ struct ContentView: View {
                             .font(.headline)
                             .frame(width: Self.bottomButtonIconSize, height: Self.bottomButtonIconSize)
                             .padding()
-                            // The app tint color, the same as the icons of the map controls in MapView.
-                            .foregroundStyle(.tint)
+                            .foregroundStyle(bottomButtonIconStyle)
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
                 }
