@@ -54,17 +54,17 @@
 			);
 			target = EC1270B230B457A30018730A /* HexplorerWidgetsExtension */;
 		};
-		EC764D342F70620400750BFA /* Exceptions for "hexplorer" folder in "hexplorer" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-			);
-			target = ECE916AD2F1D391900750BFA /* hexplorer */;
-		};
 		EC5A11D02F80000100750BFA /* Exceptions for "HexplorerWidgets" folder in "hexplorer" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				TrackingActivityAttributes.swift,
+			);
+			target = ECE916AD2F1D391900750BFA /* hexplorer */;
+		};
+		EC764D342F70620400750BFA /* Exceptions for "hexplorer" folder in "hexplorer" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
 			);
 			target = ECE916AD2F1D391900750BFA /* hexplorer */;
 		};
@@ -74,8 +74,8 @@
 		EC1270B930B457A30018730A /* HexplorerWidgets */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				EC1270C730B457A40018730A /* Exceptions for "HexplorerWidgets" folder in "HexplorerWidgetsExtension" target */,
 				EC5A11D02F80000100750BFA /* Exceptions for "HexplorerWidgets" folder in "hexplorer" target */,
+				EC1270C730B457A40018730A /* Exceptions for "HexplorerWidgets" folder in "HexplorerWidgetsExtension" target */,
 			);
 			path = HexplorerWidgets;
 			sourceTree = "<group>";

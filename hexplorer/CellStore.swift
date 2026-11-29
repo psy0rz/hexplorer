@@ -386,6 +386,19 @@ final class CellStore {
         }
     }
 
+    /// Returns the number of visited res-13 leaf cells. Each res-0 row has the number of visited
+    /// leaves below it, so the query adds at most 122 rows and does not count the leaf rows.
+    func visitedLeafCellCount() -> Int {
+        do {
+            return try databasePool.read { db in
+                try Int.fetchOne(db, sql: "SELECT COALESCE(SUM(visitedLeaves), 0) FROM visitedCell WHERE \(Self.resolutionSQL) = 0") ?? 0
+            }
+        } catch {
+            print("CellStore query error: \(error)")
+            return 0
+        }
+    }
+
     /// Returns the stored row of one cell, or nil when the cell is not visited.
     func visitedCell(h3Index: UInt64) -> VisitedCell? {
         visitedCells(among: [h3Index])[h3Index]

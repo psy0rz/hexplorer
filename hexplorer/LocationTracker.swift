@@ -37,6 +37,8 @@ final class LocationTracker {
 
     /// The number of res-13 cells in this tracking session that were not visited before.
     private(set) var sessionNewCellCount = 0
+    /// The start time of this tracking session, or nil when tracking is off.
+    private(set) var trackingStartDate: Date?
 
     /// Set from the scene phase. Changes the flush interval, and flushes the buffer
     /// when the app becomes active or stops being active.
@@ -68,7 +70,9 @@ final class LocationTracker {
         isTracking = true
         trackingWasActive = true
         sessionNewCellCount = 0
-        TrackingLiveActivityController.shared.start(trackingStartDate: Date())
+        let sessionStartDate = Date()
+        trackingStartDate = sessionStartDate
+        TrackingLiveActivityController.shared.start(trackingStartDate: sessionStartDate)
         
         scheduleFlushTimer()
 
@@ -115,6 +119,7 @@ final class LocationTracker {
     func stopTracking() {
         isTracking = false
         trackingWasActive = false
+        trackingStartDate = nil
 
         flushBuffer()
 

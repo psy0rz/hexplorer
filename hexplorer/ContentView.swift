@@ -62,7 +62,8 @@ struct ContentView: View {
     @State private var pendingYesConfirmedAction: YesConfirmedAction?
     @State private var yesConfirmationInput = ""
     @State private var activePanel: ActivePanel? = nil
-    @State private var trackingToastIsShown = false
+    /// The number of all visited res-13 cells, for the scoreboard.
+    @State private var totalLeafCellCount = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
 
@@ -112,24 +113,17 @@ struct ContentView: View {
 
             bottomButtonBar
             bottomPanel
-            trackingPill
-            timelineImportPill
-            trackingToast
+            topStatusStack
         }
         .onChange(of: selectedCell.selectedCellIndex) { _, newSelectedCellIndex in
             // A tap on a cell closes the open panel, so the cell panel shows.
             if newSelectedCellIndex != nil { activePanel = nil }
             updateRepeatedFlashing(restartsForNewSelection: true)
         }
-        // Each tap changes isTracking and so restarts this task: the message stays 2 s after the last tap.
-        // A restart cancels the old sleep; the guard then stops the old task before it hides the message.
-        .task(id: tracker.isTracking) {
-            guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
-            withAnimation { trackingToastIsShown = false }
-        }
         .onChange(of: tracker.flushCount) {
             // New visits can change the data of the selected cell. Its panel shows it also after a background flush.
             selectedCell.reloadSelectedVisitedCell()
+            reloadTotalLeafCellCount()
             // When the app is not active, nobody sees the map. The reload on activation shows the new cells.
             guard scenePhase == .active else { return }
             if let mapView {
@@ -145,7 +139,10 @@ struct ContentView: View {
             // blue dot in the background. When tracking is on, LocationTracker keeps its own updates.
             mapView?.showsUserLocation = newScenePhase != .background
             // Setting isAppActive flushes the buffer, so the reload includes all visits.
-            if isAppActive { reloadHexagonOverlays() }
+            if isAppActive {
+                reloadHexagonOverlays()
+                reloadTotalLeafCellCount()
+            }
             updateRepeatedFlashing()
         }
         .onChange(of: mapView)                                { updateRepeatedFlashing() }
@@ -296,6 +293,7 @@ struct ContentView: View {
                     selectedCellState: selectedCell,
                     onDelete: {
                         reloadHexagonOverlays()
+                        reloadTotalLeafCellCount()
                         // The selected cell stays the same, so the change of the selection does not
                         // update the flash pattern: the deleted cells would keep flashing.
                         updateRepeatedFlashing()
@@ -336,33 +334,18 @@ struct ContentView: View {
         .allowsHitTesting(selectedCell.selectedCellIndex != nil || activePanel != nil)
     }
 
-    /// While tracking, a pill at the top left with the number of new cells in this session.
-    @ViewBuilder
-    private var trackingPill: some View {
-        if tracker.isTracking {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(.red)
-                    .frame(width: 8, height: 8)
-                Text("Tracking · \(tracker.sessionNewCellCount) new cells")
-                    .contentTransition(.numericText())
-            }
-            .font(.footnote.weight(.semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
-            .animation(.default, value: tracker.sessionNewCellCount)
-            .accessibilityElement(children: .combine)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            // The same height as the map controls at the top right of MapView.
-            .padding(.top, 60)
-            .padding(.leading, 10)
-            .transition(.opacity)
-            .allowsHitTesting(false)
+    /// The scoreboard at the top center and, while a Google Timeline import runs, the import pill below it.
+    private var topStatusStack: some View {
+        VStack(spacing: 8) {
+            ScoreboardView(totalLeafCellCount: totalLeafCellCount)
+            timelineImportPill
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 8)
+        .allowsHitTesting(false)
     }
 
-    /// While a Google Timeline import runs, a pill at the top with the progress.
+    /// While a Google Timeline import runs, a pill with the progress.
     @ViewBuilder
     private var timelineImportPill: some View {
         if googleTimelineImporter.isImporting {
@@ -379,27 +362,7 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .glassEffect(.regular, in: .capsule)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .padding(.top, 8)
             .transition(.opacity)
-            .allowsHitTesting(false)
-        }
-    }
-
-    /// A short message at the top after the user turns tracking on or off.
-    @ViewBuilder
-    private var trackingToast: some View {
-        if trackingToastIsShown {
-            Label(tracker.isTracking ? "Tracking On" : "Tracking Off",
-                  systemImage: tracker.isTracking ? "location.fill" : "location.slash.fill")
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .allowsHitTesting(false)
         }
     }
 
@@ -439,9 +402,6 @@ struct ContentView: View {
             tracker.stopTracking()
         } else {
             tracker.startTracking()
-        }
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-            trackingToastIsShown = true
         }
     }
 
@@ -500,6 +460,7 @@ struct ContentView: View {
         // The edited flag can be gone: a save would then fail.
         if case .flagEditor = activePanel { activePanel = nil }
         reloadHexagonOverlays()
+        reloadTotalLeafCellCount()
         mapView?.syncFlagAnnotations()
         updateRepeatedFlashing()
     }
@@ -509,6 +470,10 @@ struct ContentView: View {
         if let mapView { VisitedHexagonOverlays.shared.reloadHexagons(on: mapView) }
     }
 
+    private func reloadTotalLeafCellCount() {
+        totalLeafCellCount = CellStore.shared.visitedLeafCellCount()
+    }
+
     private func importGoogleTimeline(from timelineFileURL: URL) {
         runFileImport(from: timelineFileURL, kind: .googleTimeline) {
             let newLeafCellCount = try await googleTimelineImporter.importTimeline(from: timelineFileURL)
@@ -516,6 +481,7 @@ struct ContentView: View {
         } afterImport: {
             selectedCell.reloadSelectedVisitedCell()
             reloadHexagonOverlays()
+            reloadTotalLeafCellCount()
             updateRepeatedFlashing()
         }
     }
