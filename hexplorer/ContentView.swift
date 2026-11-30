@@ -13,17 +13,21 @@ private enum ActivePanel: Equatable {
 extension UTType {
     /// A `.sqlite` file. iOS has no built-in type for it, so `Info.plist` declares it as an imported type.
     static let sqliteDatabase = UTType(importedAs: "org.sqlite.sqlite3", conformingTo: .database)
+    /// A `.gpx` file. iOS has no built-in type for it, so `Info.plist` declares it as an imported type.
+    static let gpx = UTType(importedAs: "com.topografix.gpx", conformingTo: .xml)
 }
 
 /// The kind of file that the file importer opens.
 private enum FileImportKind {
     case database
-    case googleTimeline
+    case locationHistory(LocationHistoryFormat)
 
     var allowedContentTypes: [UTType] {
         switch self {
         case .database: [.sqliteDatabase]
-        case .googleTimeline: [.json]
+        case .locationHistory(.googleTimeline): [.json]
+        // Some apps share a GPX file with the plain XML type.
+        case .locationHistory(.gpx): [.gpx, .xml]
         }
     }
 
@@ -31,7 +35,7 @@ private enum FileImportKind {
     var resultTitle: String {
         switch self {
         case .database: "Database Import"
-        case .googleTimeline: "Google Timeline Import"
+        case .locationHistory(let format): "\(format.displayName) Import"
         }
     }
 }
@@ -81,11 +85,11 @@ struct ContentView: View {
     private var selectedCell = SelectedCellState.shared
     private var filterState = FilterState.shared
     private var mapLayerSettings = MapLayerSettings.shared
-    private var googleTimelineImporter = GoogleTimelineImporter.shared
+    private var locationHistoryImporter = LocationHistoryImporter.shared
 
-    /// True while a database import or a Google Timeline import runs. Then no other import or clear can start.
+    /// True while a database import or a location history import runs. Then no other import or clear can start.
     private var importIsRunning: Bool {
-        databaseImportIsRunning || googleTimelineImporter.isImporting
+        databaseImportIsRunning || locationHistoryImporter.isImporting
     }
 
     var body: some View {
@@ -183,8 +187,8 @@ struct ContentView: View {
                     warningMessage: "This replaces all visited cells and all flags with the contents of \"\(pickedFileURL.lastPathComponent)\". You cannot undo this. Type \"yes\" to confirm.",
                     confirmButtonTitle: "Import",
                     run: { importDatabase(from: pickedFileURL) }))
-            case .googleTimeline:
-                importGoogleTimeline(from: pickedFileURL)
+            case .locationHistory(let format):
+                importLocationHistory(from: pickedFileURL, format: format)
             }
         }
         // The result of an import, or the failure of a database action.
@@ -253,10 +257,17 @@ struct ContentView: View {
                         }
                         .disabled(importIsRunning)
                         Button(action: {
-                            fileImportKind = .googleTimeline
+                            fileImportKind = .locationHistory(.googleTimeline)
                             showImportPicker = true
                         }) {
                             Label("Import Google Timeline", systemImage: "clock.arrow.circlepath")
+                        }
+                        .disabled(importIsRunning)
+                        Button(action: {
+                            fileImportKind = .locationHistory(.gpx)
+                            showImportPicker = true
+                        }) {
+                            Label("Import GPX Track", systemImage: "point.bottomleft.forward.to.point.topright.scurvepath")
                         }
                         .disabled(importIsRunning)
                         Button(role: .destructive, action: {
@@ -334,27 +345,27 @@ struct ContentView: View {
         .allowsHitTesting(selectedCell.selectedCellIndex != nil || activePanel != nil)
     }
 
-    /// The scoreboard at the top center and, while a Google Timeline import runs, the import pill below it.
+    /// The scoreboard at the top center and, while a location history import runs, the import pill below it.
     private var topStatusStack: some View {
         VStack(spacing: 8) {
             ScoreboardView(totalLeafCellCount: totalLeafCellCount)
-            timelineImportPill
+            locationHistoryImportPill
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 8)
         .allowsHitTesting(false)
     }
 
-    /// While a Google Timeline import runs, a pill with the progress.
+    /// While a location history import runs, a pill with the progress.
     @ViewBuilder
-    private var timelineImportPill: some View {
-        if googleTimelineImporter.isImporting {
+    private var locationHistoryImportPill: some View {
+        if let importingFormat = locationHistoryImporter.importingFormat {
             HStack(spacing: 8) {
                 ProgressView()
-                if googleTimelineImporter.totalLocationCount == 0 {
-                    Text("Reading Google Timeline…")
+                if locationHistoryImporter.totalLocationCount == 0 {
+                    Text("Reading \(importingFormat.displayName)…")
                 } else {
-                    Text("Importing \(googleTimelineImporter.recordedLocationCount) of \(googleTimelineImporter.totalLocationCount) locations")
+                    Text("Importing \(locationHistoryImporter.recordedLocationCount) of \(locationHistoryImporter.totalLocationCount) locations")
                         .contentTransition(.numericText())
                 }
             }
@@ -474,10 +485,10 @@ struct ContentView: View {
         totalLeafCellCount = CellStore.shared.visitedLeafCellCount()
     }
 
-    private func importGoogleTimeline(from timelineFileURL: URL) {
-        runFileImport(from: timelineFileURL, kind: .googleTimeline) {
-            let newLeafCellCount = try await googleTimelineImporter.importTimeline(from: timelineFileURL)
-            return "Imported \(googleTimelineImporter.totalLocationCount) locations with \(newLeafCellCount) new cells."
+    private func importLocationHistory(from historyFileURL: URL, format: LocationHistoryFormat) {
+        runFileImport(from: historyFileURL, kind: .locationHistory(format)) {
+            let newLeafCellCount = try await locationHistoryImporter.importLocations(from: historyFileURL, format: format)
+            return "Imported \(locationHistoryImporter.totalLocationCount) locations with \(newLeafCellCount) new cells."
         } afterImport: {
             selectedCell.reloadSelectedVisitedCell()
             reloadHexagonOverlays()

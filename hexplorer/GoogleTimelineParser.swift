@@ -1,51 +1,5 @@
 import Foundation
 
-/// Imports the location history that Google Maps exports from the phone:
-/// - `Timeline.json` from Android (an object with `semanticSegments` and `rawSignals`)
-/// - `location-history.json` from iOS (an array of segments)
-@MainActor
-@Observable
-final class GoogleTimelineImporter {
-    static let shared = GoogleTimelineImporter()
-
-    private(set) var isImporting = false
-    private(set) var recordedLocationCount = 0
-    private(set) var totalLocationCount = 0
-
-    /// The number of locations in one write transaction, so the progress can update between transactions.
-    private static let locationsPerWriteBatch = 1_000
-
-    private init() {}
-
-    /// Reads the export file and records all locations in it. Returns the number of new res-13 cells.
-    func importTimeline(from fileURL: URL) async throws -> Int {
-        isImporting = true
-        recordedLocationCount = 0
-        totalLocationCount = 0
-        defer { isImporting = false }
-
-        let locations = try await Task.detached(priority: .userInitiated) {
-            try GoogleTimelineParser.readLocations(from: fileURL)
-        }.value
-        totalLocationCount = locations.count
-
-        let cellStore = CellStore.shared
-        var newLeafCellCount = 0
-        var batchStartIndex = 0
-        while batchStartIndex < locations.count {
-            let batchEndIndex = min(batchStartIndex + Self.locationsPerWriteBatch, locations.count)
-            let visitBatch = Array(locations[batchStartIndex..<batchEndIndex])
-            let batchNewLeafCellIDs = try await Task.detached(priority: .userInitiated) {
-                try cellStore.recordVisits(visitBatch)
-            }.value
-            newLeafCellCount += batchNewLeafCellIDs.count
-            recordedLocationCount = batchEndIndex
-            batchStartIndex = batchEndIndex
-        }
-        return newLeafCellCount
-    }
-}
-
 enum GoogleTimelineImportError: LocalizedError {
     case unknownFileFormat
 
@@ -57,7 +11,9 @@ enum GoogleTimelineImportError: LocalizedError {
     }
 }
 
-/// Reads the locations from the two Google Timeline export formats.
+/// Reads the locations from the two formats of the location history that Google Maps exports from the phone:
+/// - `Timeline.json` from Android (an object with `semanticSegments` and `rawSignals`)
+/// - `location-history.json` from iOS (an array of segments)
 nonisolated enum GoogleTimelineParser {
     /// Raw position signals with a larger accuracy radius than this are not used.
     /// Cell tower positions can be wrong by kilometers.
@@ -67,7 +23,7 @@ nonisolated enum GoogleTimelineParser {
     static func readLocations(from fileURL: URL) throws -> [LocationVisit] {
         let fileData = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let decoder = JSONDecoder()
-        let dateParser = GoogleDateParser()
+        let dateParser = ISO8601TimeParser()
         var locations: [LocationVisit]
 
         // Android gives an object, iOS gives an array.
@@ -89,7 +45,7 @@ nonisolated enum GoogleTimelineParser {
 
     // MARK: - Android Timeline.json
 
-    private static func androidLocations(in androidTimeline: AndroidTimelineFile, dateParser: GoogleDateParser) -> [LocationVisit] {
+    private static func androidLocations(in androidTimeline: AndroidTimelineFile, dateParser: ISO8601TimeParser) -> [LocationVisit] {
         var locations: [LocationVisit] = []
 
         func appendLocation(coordinateText: String?, timeText: String?) {
@@ -124,7 +80,7 @@ nonisolated enum GoogleTimelineParser {
 
     // MARK: - iOS location-history.json
 
-    private static func iPhoneLocations(in iPhoneSegments: [IPhoneTimelineSegment], dateParser: GoogleDateParser) -> [LocationVisit] {
+    private static func iPhoneLocations(in iPhoneSegments: [IPhoneTimelineSegment], dateParser: ISO8601TimeParser) -> [LocationVisit] {
         var locations: [LocationVisit] = []
 
         func appendLocation(coordinateText: String?, visitedAt: Date?) {
@@ -174,24 +130,6 @@ nonisolated enum GoogleTimelineParser {
 
     private static func firstNonWhitespaceByte(in fileData: Data) -> UInt8? {
         fileData.first { !" \t\r\n".utf8.contains($0) && $0 != 0xEF && $0 != 0xBB && $0 != 0xBF }
-    }
-}
-
-/// Parses the ISO 8601 times in the exports. Some times have fractional seconds and some do not.
-private nonisolated struct GoogleDateParser {
-    private let fractionalSecondsFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    private let wholeSecondsFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-
-    func date(from timeText: String) -> Date? {
-        fractionalSecondsFormatter.date(from: timeText) ?? wholeSecondsFormatter.date(from: timeText)
     }
 }
 
