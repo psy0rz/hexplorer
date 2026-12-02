@@ -26,6 +26,8 @@ Download Hexplorer from the [App Store](https://apps.apple.com/app/id6761833997)
 - **Tracking:** records the cells you visit, also when the app is in the background. While
   tracking is on, a Live Activity on the Lock Screen and in the Dynamic Island shows the duration
   and the number of new cells. New cells flash on the map.
+- Nice cell size for exploring, not too big and nog too small.
+- The smallest cell (level 13) has an edge size of ~4 meter and a "diameter" of ~7 meter (from edge to edge).
 - **Display modes:** four modes decide how the map colours each cell:
   | Mode | A cell is denser when |
   |---|---|
