@@ -11,6 +11,7 @@ It's designed to be small, power efficient and fast. No bloated frameworks.
 
 Download Hexplorer from the [App Store](https://apps.apple.com/app/id6761833997).
 
+Its only $1 one time: no subscriptions, no ads , no in-app payments.
 
 ## Tracking mode
 
