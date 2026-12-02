@@ -23,6 +23,7 @@ Download Hexplorer from the [App Store](https://apps.apple.com/app/id6761833997)
 
 ## Features
 
+- Uses the excellent H3 system from Uber to divide the world into hexagon cells. ( See https://h3geo.org )
 - **Tracking:** records the cells you visit, also when the app is in the background. While
   tracking is on, a Live Activity on the Lock Screen and in the Dynamic Island shows the duration
   and the number of new cells. New cells flash on the map.
